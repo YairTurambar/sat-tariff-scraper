@@ -1,4 +1,48 @@
-from sat_tariff.validation.input_validator import InputValidationError, validate_hs_codes
+import pytest
+
+from sat_tariff.validation.input_validator import InputValidationError, validate_hs_code_file, validate_hs_codes
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_file_preserves_first_code_with_or_without_bom(tmp_path, encoding):
+    path = tmp_path / "codes.txt"
+    path.write_text("0101210000\n0101290000\n", encoding=encoding)
+
+    result = validate_hs_code_file(path)
+
+    assert [entry.normalized_code for entry in result.entries] == ["0101210000", "0101290000"]
+    assert result.suspicious_codes == []
+    assert result.total_lines == 2
+
+
+@pytest.mark.parametrize("content", [
+    "0101210000\n".encode("utf-16"),
+    b"0101210000\n\xff\n",
+])
+def test_file_decode_error_explains_required_encoding(tmp_path, content):
+    path = tmp_path / "codes.txt"
+    path.write_bytes(content)
+
+    with pytest.raises(InputValidationError, match="UTF-8") as error:
+        validate_hs_code_file(path)
+
+    assert str(path) in str(error.value)
+    assert "BOM" in str(error.value)
+    assert isinstance(error.value.__cause__, UnicodeDecodeError)
+
+
+@pytest.mark.parametrize("code", ["0101\u00b2", "\u0661\u0662\u0663\u0664\u0665\u0666"])
+@pytest.mark.parametrize("policy", ["skip", "process"])
+def test_non_ascii_digits_are_suspicious(code, policy):
+    result = validate_hs_codes([code, "0101210000"], invalid_policy=policy)
+
+    assert result.suspicious_codes == [code]
+    if policy == "skip":
+        assert [entry.normalized_code for entry in result.entries] == ["0101210000"]
+    else:
+        assert result.entries[0].normalized_code == code
+        assert result.entries[0].is_suspicious is True
+    assert result.entries[-1].is_suspicious is False
 
 
 def test_accepts_one_line_boundary():

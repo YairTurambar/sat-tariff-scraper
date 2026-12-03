@@ -16,7 +16,7 @@ from sat_tariff.exporters.styles import DATA_LINE_HEIGHT
 from sat_tariff.storage import Storage
 
 
-@pytest.mark.parametrize("text", ["=1+1", "#N/A"])
+@pytest.mark.parametrize("text", ["=1+1", "+1+1", "-1+1", "@SUM(1,1)", "#N/A"])
 def test_external_strings_remain_literal_text_in_every_sheet(tmp_path, text):
     from sat_tariff.models import ProcessingState
 

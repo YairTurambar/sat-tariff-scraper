@@ -29,9 +29,9 @@ def classify_hs_code(raw_code: str) -> tuple[str, bool, list[str]]:
     normalized = raw_code.strip()
     notes: list[str] = []
     suspicious = False
-    if not normalized.isdigit():
+    if not (normalized.isascii() and normalized.isdigit()):
         suspicious = True
-        notes.append("contains non-digit characters")
+        notes.append("contains characters outside ASCII digits 0-9")
     if not (MIN_HS_LENGTH <= len(normalized) <= MAX_HS_LENGTH):
         suspicious = True
         notes.append(f"length outside expected range {MIN_HS_LENGTH}-{MAX_HS_LENGTH}")
@@ -93,5 +93,11 @@ def validate_hs_code_file(
     max_lines: int | None = MAX_LINES,
 ) -> InputValidationResult:
     file_path = Path(path)
-    lines = file_path.read_text(encoding="utf-8").splitlines()
+    try:
+        lines = file_path.read_text(encoding="utf-8-sig").splitlines()
+    except UnicodeDecodeError as exc:
+        raise InputValidationError(
+            f"Cannot decode '{file_path}'. Save the file as UTF-8 (with or without BOM); "
+            "UTF-16 and other encodings are not supported."
+        ) from exc
     return validate_hs_codes(lines, invalid_policy=invalid_policy, max_lines=max_lines)

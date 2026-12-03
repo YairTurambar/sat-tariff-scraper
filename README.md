@@ -105,6 +105,9 @@ Without a `.env`, offline commands still work with defaults.
 
 `HS_codes.txt` should contain 1-500 non-empty lines. Example values shipped here are fictional 10-digit numeric strings starting with `9999`.
 
+Code files must use UTF-8, with or without a BOM. Other encodings such as UTF-16
+produce a validation error explaining how to save the file.
+
 A master file with **more than 500 codes** is not processed by `run`; split it into batches with
 `prepare-batches` and process every batch in a single run with `run-batches`
 (see [Batch processing for more than 500 HS codes](#batch-processing-for-more-than-500-hs-codes)).
@@ -113,7 +116,7 @@ Validation rules:
 
 - preserves leading zeroes
 - detects duplicates and processes each unique code once
-- flags suspicious formats (non-digits or length outside 4-10)
+- flags suspicious formats (characters other than ASCII digits `0-9`, or length outside 4-10)
 - honors `SAT_INVALID_LINE_POLICY=skip|process`
 
 ## CLI usage

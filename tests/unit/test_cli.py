@@ -42,6 +42,20 @@ def test_validate_input_rejects_a_master_file_above_the_limit(monkeypatch, capsy
     assert "prepare-batches" in err
 
 
+def test_validate_input_reports_encoding_error_without_traceback(monkeypatch, capsys, tmp_path):
+    input_file = tmp_path / "codes.txt"
+    input_file.write_text("0101210000\n", encoding="utf-16")
+    monkeypatch.setenv("SAT_INPUT_FILE", str(input_file))
+
+    assert cli.main(["validate-input"]) == 1
+
+    err = capsys.readouterr().err
+    assert "Input validation failed:" in err
+    assert str(input_file) in err
+    assert "UTF-8" in err
+    assert "Traceback" not in err
+
+
 
 def test_status_command_runs_offline_without_importing_playwright(monkeypatch, capsys):
     db_path = make_db_path()
