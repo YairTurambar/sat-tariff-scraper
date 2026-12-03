@@ -266,6 +266,9 @@ No OCR, no external solving service, and no automatic bypass are implemented.
 - Scrape progress is stored in `sat_tariff.db`
 - Per-section raw rows are stored so Excel can be regenerated without re-scraping
 - Existing output workbooks are backed up before overwrite when `SAT_BACKUP_OUTPUT=true`
+- Exported strings are stored as literal Excel text, including values starting with `=`;
+  external data is never interpreted as a spreadsheet formula. Re-export existing SQLite
+  data with the updated exporter to apply this protection to older workbooks.
 
 ### Agreement identity in `Derechos e impuestos`
 

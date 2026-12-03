@@ -13,7 +13,9 @@ from typing import Any
 import unicodedata
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.cell import Cell
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.worksheet import Worksheet
 
 from ..config import AppConfig
 from ..extractors.rights_taxes import (
@@ -267,8 +269,21 @@ def _build_quotas_rows(bundles: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 
+def _append_text_row(ws: Worksheet, values: list[Any]) -> None:
+    cells: list[Any] = []
+    for value in values:
+        if isinstance(value, str):
+            cell = Cell(ws, value=value)
+            # External strings are literal text, never formulas or Excel errors.
+            cell.data_type = "s"
+            cells.append(cell)
+        else:
+            cells.append(value)
+    ws.append(cells)
+
+
 def _write_headers(ws, headers: list[str]) -> None:
-    ws.append(headers)
+    _append_text_row(ws, headers)
 
 
 
@@ -280,9 +295,9 @@ def _write_rights_sheet(
 ) -> list[str]:
     """Write the flat rights header used by the reference worksheet."""
     all_headers = RIGHTS_BASE_HEADERS + dynamic_columns + RIGHTS_TRAILING_HEADERS
-    ws.append(all_headers)
+    _append_text_row(ws, all_headers)
     for row in rows:
-        ws.append([row.get(header, "") for header in all_headers])
+        _append_text_row(ws, [row.get(header, "") for header in all_headers])
 
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = f"A1:{get_column_letter(max(1, len(all_headers)))}{max(ws.max_row, 1)}"
@@ -291,8 +306,8 @@ def _write_rights_sheet(
 
 
 def _write_nomenclature_sheet(ws, rows: list[dict[str, Any]]) -> None:
-    ws.append(NOMENCLATURE_HEADERS[:-2] + ["Unidades de medida", None])
-    ws.append(NOMENCLATURE_HEADERS[:-2] + ["Código", "Descripción"])
+    _append_text_row(ws, NOMENCLATURE_HEADERS[:-2] + ["Unidades de medida", None])
+    _append_text_row(ws, NOMENCLATURE_HEADERS[:-2] + ["Código", "Descripción"])
     ws.merge_cells(start_row=1, start_column=1, end_row=2, end_column=1)
     ws.merge_cells(start_row=1, start_column=2, end_row=2, end_column=2)
     ws.merge_cells(start_row=1, start_column=3, end_row=2, end_column=3)
@@ -303,7 +318,7 @@ def _write_nomenclature_sheet(ws, rows: list[dict[str, Any]]) -> None:
     ws.merge_cells(start_row=1, start_column=8, end_row=2, end_column=8)
     ws.merge_cells(start_row=1, start_column=9, end_row=1, end_column=10)
     for row in rows:
-        ws.append([row.get(header, "") for header in NOMENCLATURE_HEADERS])
+        _append_text_row(ws, [row.get(header, "") for header in NOMENCLATURE_HEADERS])
     ws.freeze_panes = "A3"
     ws.auto_filter.ref = f"A2:J{max(ws.max_row, 2)}"
     style_headers(ws, 2)
@@ -370,7 +385,7 @@ def export_workbook(bundles: list[dict[str, Any]], config: AppConfig, output_pat
             _assert_no_forbidden_headers(RESTRICTIONS_HEADERS)
             _write_headers(ws, RESTRICTIONS_HEADERS)
             for row in sections[sheet_name]:
-                ws.append([row.get(header, "") for header in RESTRICTIONS_HEADERS])
+                _append_text_row(ws, [row.get(header, "") for header in RESTRICTIONS_HEADERS])
             ws.freeze_panes = "A2"
             ws.auto_filter.ref = f"A1:H{max(ws.max_row, 1)}"
             style_headers(ws, 1)
@@ -380,7 +395,7 @@ def export_workbook(bundles: list[dict[str, Any]], config: AppConfig, output_pat
             _assert_no_forbidden_headers(QUOTAS_HEADERS)
             _write_headers(ws, QUOTAS_HEADERS)
             for row in sections[sheet_name]:
-                ws.append([row.get(header, "") for header in QUOTAS_HEADERS])
+                _append_text_row(ws, [row.get(header, "") for header in QUOTAS_HEADERS])
             ws.freeze_panes = "A2"
             ws.auto_filter.ref = f"A1:{get_column_letter(len(QUOTAS_HEADERS))}{max(ws.max_row, 1)}"
             style_headers(ws, 1)

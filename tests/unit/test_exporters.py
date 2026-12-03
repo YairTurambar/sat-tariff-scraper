@@ -3,6 +3,8 @@ import os
 import subprocess
 import sys
 import uuid
+from zipfile import ZipFile
+from xml.etree import ElementTree
 
 from openpyxl import load_workbook
 import pytest
@@ -12,6 +14,65 @@ from sat_tariff.exporters.layouts import FORBIDDEN_EXPORT_COLUMNS
 from sat_tariff.exporters.excel import export_workbook
 from sat_tariff.exporters.styles import DATA_LINE_HEIGHT
 from sat_tariff.storage import Storage
+
+
+@pytest.mark.parametrize("text", ["=1+1", "#N/A"])
+def test_external_strings_remain_literal_text_in_every_sheet(tmp_path, text):
+    from sat_tariff.models import ProcessingState
+
+    storage = Storage(tmp_path / "source.sqlite3")
+    try:
+        storage.upsert_code("0012345678", "0012345678", ProcessingState.completed)
+        for section, record in {
+            "rights": {
+                "agreement_name": "TRATAMIENTO GENERAL", "code": "DAI",
+                "value": text, "additional_code": text, "quota_code": text,
+            },
+            "nomenclature": {
+                "record_type": "unit", "section": text, "chapter": text,
+                "effective_from_raw": text, "effective_to_raw": text,
+                "additional_codes_text": text, "unit_code": text,
+                "unit_description": text,
+            },
+            "restrictions": {
+                "code": text, "description": text, "additional_code": text,
+                "value": text, "quota_code": text,
+            },
+            "quotas": {
+                "general_treatment": text, "quota": text, "country": text,
+                "effective_from": text, "effective_to": text,
+                "initial_quantity": text, "exhaustion_date": text,
+                "variation": text, "extensions": text,
+            },
+        }.items():
+            storage.save_section_rows("0012345678", section, [record], section_status="ok")
+        bundles = storage.load_all_for_export()
+    finally:
+        storage.close()
+
+    path = export_workbook(bundles, AppConfig(output_xlsx=tmp_path / "export.xlsx", backup_output=False))
+    workbook = load_workbook(path, data_only=False)
+    try:
+        for name, coordinates in {
+            "Derechos e impuestos": ["E2", "F2", "G2"],
+            "Nomenclatura": [f"{column}3" for column in "DEFGHIJ"],
+            "Restricciones": [f"{column}2" for column in "DEFGH"],
+            "Cuotas": [f"{column}2" for column in "DEFGHIJKL"],
+        }.items():
+            sheet = workbook[name]
+            for coordinate in coordinates:
+                cell = sheet[coordinate]
+                assert cell.value == text
+                assert cell.data_type == "s"
+            assert sheet["A3" if name == "Nomenclatura" else "A2"].value == "0012345678"
+    finally:
+        workbook.close()
+
+    with ZipFile(path) as archive:
+        for name in archive.namelist():
+            if name.startswith("xl/worksheets/") and name.endswith(".xml"):
+                root = ElementTree.fromstring(archive.read(name))
+                assert root.findall(".//{http://schemas.openxmlformats.org/spreadsheetml/2006/main}f") == []
 
 
 @pytest.mark.parametrize("all_popups", [False, True])
