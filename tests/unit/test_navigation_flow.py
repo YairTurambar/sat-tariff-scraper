@@ -7,6 +7,7 @@ CAPTCHA solving happen here.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 from pathlib import Path
 
 import pytest
@@ -251,6 +252,80 @@ def make_service(tmp_path, page, **config_overrides):
 
 def entry(code: str) -> HsCodeEntry:
     return HsCodeEntry(raw_code=code, normalized_code=code)
+
+
+def test_form_context_logs_page_and_frame_errors_and_keeps_searching(caplog):
+    class BrokenContext:
+        def locator(self, selector):
+            raise RuntimeError("detached context")
+
+    page = BrokenContext()
+    valid_frame = FakePage()
+    page.frames = [page, BrokenContext(), valid_frame]
+
+    with caplog.at_level("DEBUG", logger="sat_tariff.selectors"):
+        assert find_form_context(page) is valid_frame
+
+    assert "main page" in caplog.text
+    assert "in a frame" in caplog.text
+    assert len(caplog.records) == 2
+    assert all(record.exc_info[0] is RuntimeError for record in caplog.records)
+
+
+def test_failed_diagnostic_probe_logs_error_and_preserves_unknown_result(caplog):
+    def broken_probe():
+        raise RuntimeError("probe failed")
+
+    with caplog.at_level("DEBUG", logger="sat_tariff.navigation"):
+        assert NavigationService._safe_bool(broken_probe) is None
+
+    assert "broken_probe" in caplog.text
+    assert caplog.records[0].exc_info[0] is RuntimeError
+
+
+def test_evidence_capture_logs_failures_and_still_writes_diagnostics(tmp_path, monkeypatch, caplog):
+    page = FakePage()
+    service, storage = make_service(tmp_path, page)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("page unavailable")
+
+    monkeypatch.setattr(page, "screenshot", fail)
+    monkeypatch.setattr(page, "content", fail)
+    try:
+        with caplog.at_level("DEBUG", logger="sat_tariff.navigation"):
+            service.capture_evidence("0101210000", "search", ValueError("search failed"))
+
+        assert "Screenshot capture failed for 0101210000/search" in caplog.text
+        assert "HTML evidence capture failed for 0101210000/search" in caplog.text
+        assert all(record.exc_info[0] is RuntimeError for record in caplog.records)
+        diagnostic = next(service.config.artifacts_dir.glob("*.json"))
+        assert json.loads(diagnostic.read_text(encoding="utf-8"))["error"] == "search failed"
+        assert next(service.config.artifacts_dir.glob("*.html")).read_text(encoding="utf-8") == ""
+    finally:
+        storage.close()
+
+
+def test_section_restore_failure_is_logged_without_discarding_html(tmp_path, monkeypatch, caplog):
+    page = FakePage()
+    page.sections_present = True
+    evaluate = page.evaluate
+
+    def fail_restore(script, arg=None):
+        if script is navigation_module.RESTORE_FORM_SCRIPT:
+            raise RuntimeError("restore failed")
+        return evaluate(script, arg)
+
+    monkeypatch.setattr(page, "evaluate", fail_restore)
+    service, storage = make_service(tmp_path, page)
+    try:
+        with caplog.at_level("DEBUG", logger="sat_tariff.navigation"):
+            assert service.open_section_html("rights") == SECTION_HTML
+        assert "Could not restore frmBuscar" in caplog.text
+        assert caplog.records[0].exc_info[0] is RuntimeError
+        assert page.popups == []
+    finally:
+        storage.close()
 
 
 def _stub_parsers(monkeypatch, status="ok"):

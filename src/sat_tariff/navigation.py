@@ -140,7 +140,8 @@ class NavigationService:
         context = self.form_context()
         try:
             return context.locator(SAT_FORM_SELECTOR).count() > 0
-        except Exception:  # pragma: no cover - defensive
+        except Exception:
+            logger.debug("Could not check frmBuscar presence", exc_info=True)
             return False
 
     # -- CAPTCHA ---------------------------------------------------------
@@ -151,7 +152,8 @@ class NavigationService:
                 locator = context.locator(selector)
                 if locator.count() > 0 and locator.first.is_visible():
                     return True
-            except Exception:  # pragma: no cover - defensive
+            except Exception:
+                logger.debug("Could not check CAPTCHA selector %s", selector, exc_info=True)
                 continue
         return False
 
@@ -162,7 +164,8 @@ class NavigationService:
         locator = bundle.hs_code_input()
         try:
             return bool(locator.is_visible() and locator.is_enabled() and locator.is_editable())
-        except Exception:  # pragma: no cover - defensive
+        except Exception:
+            logger.debug("Could not check HS code input availability", exc_info=True)
             return False
 
     def ensure_captcha_cleared(self, code: str) -> bool:
@@ -214,7 +217,8 @@ class NavigationService:
         url = ""
         try:
             url = page.url
-        except Exception:  # pragma: no cover - defensive
+        except Exception:
+            logger.debug("Could not read page URL while diagnosing missing form", exc_info=True)
             url = "unknown"
         if self.is_captcha_active():
             reason = "CAPTCHA activo"
@@ -230,7 +234,8 @@ class NavigationService:
             return ""
         try:
             return bundle.hs_code_input().input_value() or ""
-        except Exception:  # pragma: no cover - defensive
+        except Exception:
+            logger.debug("Could not read HS code input value", exc_info=True)
             return ""
 
     def _results_available(self) -> bool:
@@ -289,10 +294,11 @@ class NavigationService:
         try:
             page.screenshot(path=str(artifacts_dir / f"{stamp}.png"), full_page=True)
         except Exception:
-            logger.debug("Screenshot capture failed for %s/%s", code, section)
+            logger.debug("Screenshot capture failed for %s/%s", code, section, exc_info=True)
         try:
             html = self._sanitize_html(section_html if section_html is not None else page.content())
-        except Exception:  # pragma: no cover - defensive
+        except Exception:
+            logger.debug("HTML evidence capture failed for %s/%s", code, section, exc_info=True)
             html = ""
         (artifacts_dir / f"{stamp}.html").write_text(html, encoding="utf-8")
         diagnostics = {
@@ -314,19 +320,26 @@ class NavigationService:
     def _safe_bool(probe: Callable[[], bool]) -> bool | None:
         try:
             return bool(probe())
-        except Exception:  # pragma: no cover - defensive
+        except Exception:
+            logger.debug(
+                "Diagnostic boolean probe failed: %s",
+                getattr(probe, "__name__", type(probe).__name__),
+                exc_info=True,
+            )
             return None
 
     def _safe_url(self) -> str:
         try:
             return self.browser_session.page.url
-        except Exception:  # pragma: no cover - defensive
+        except Exception:
+            logger.debug("Could not read page URL for diagnostics", exc_info=True)
             return "unknown"
 
     def _frame_urls(self) -> list[str]:
         try:
             return [getattr(frame, "url", "") for frame in (getattr(self.browser_session.page, "frames", []) or [])]
-        except Exception:  # pragma: no cover - defensive
+        except Exception:
+            logger.debug("Could not read frame URLs for diagnostics", exc_info=True)
             return []
 
     # -- sections --------------------------------------------------------
@@ -370,8 +383,8 @@ class NavigationService:
                     RESTORE_FORM_SCRIPT,
                     {"formSelector": SAT_FORM_SELECTOR, "marker": marker, "previousTarget": previous_target},
                 )
-            except Exception:  # pragma: no cover - defensive
-                logger.debug("Could not restore frmBuscar after section '%s'", label)
+            except Exception:
+                logger.debug("Could not restore frmBuscar after section '%s'", label, exc_info=True)
         return html
 
     # -- orchestration ---------------------------------------------------
@@ -473,6 +486,10 @@ class NavigationService:
                 # only hammer the portal. Stop with a resumable state.
                 raise
             except Exception as exc:
+                logger.debug(
+                    "HS %s processing attempt %s failed",
+                    entry.normalized_code, attempt, exc_info=True,
+                )
                 last_error = exc
                 if attempt > self.config.max_retries:
                     break

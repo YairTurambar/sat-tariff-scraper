@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 SAT_FORM_NAME = "frmBuscar"
 SAT_FORM_SELECTOR = "form[name='frmBuscar']"
 HS_CODE_INPUT_SELECTORS = (
@@ -54,15 +58,16 @@ def find_form_context(page):
     try:
         if page.locator(SAT_FORM_SELECTOR).count() > 0:
             return page
-    except Exception:  # pragma: no cover - defensive, depends on page state
-        pass
+    except Exception:
+        logger.debug("Could not locate frmBuscar on the main page", exc_info=True)
     for frame in getattr(page, "frames", []) or []:
         if frame is page:
             continue
         try:
             if frame.locator(SAT_FORM_SELECTOR).count() > 0:
                 return frame
-        except Exception:  # pragma: no cover - detached frames
+        except Exception:
+            logger.debug("Could not locate frmBuscar in a frame", exc_info=True)
             continue
     return page
 

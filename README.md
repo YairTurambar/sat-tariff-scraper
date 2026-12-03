@@ -266,6 +266,11 @@ No OCR, no external solving service, and no automatic bypass are implemented.
 
 ## Resume and export
 
+Defensive navigation and selector fallbacks emit `DEBUG` records with exception
+tracebacks through the `sat_tariff.navigation` and `sat_tariff.selectors` Python
+loggers. Enable a Python logging handler at that level when diagnosing browser
+errors; fallback behavior and section checkpoints remain unchanged.
+
 - Scrape progress is stored in `sat_tariff.db`
 - Per-section raw rows are stored so Excel can be regenerated without re-scraping
 - Existing output workbooks are backed up before overwrite when `SAT_BACKUP_OUTPUT=true`
