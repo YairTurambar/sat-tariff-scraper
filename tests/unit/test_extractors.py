@@ -120,7 +120,7 @@ def test_unrecognized_nested_quota_table_does_not_drop_the_parent_row():
     result = parse_quotas(html)
     assert result.status == "extraction_error"
     assert result.rows == []
-    assert result.message == "Unrecognized nested quota table"
+    assert result.message == "Tabla anidada de cuotas no reconocida"
 
 
 def test_quotas_match_reordered_headers_and_ignore_layout_tables():
@@ -160,7 +160,7 @@ def test_mixed_valid_and_invalid_quota_tables_cannot_checkpoint_partial_results(
     result = parse_quotas(html + html.replace(old, new))
     assert result.status == "extraction_error"
     assert result.rows == []
-    assert result.message == "Quota headers not recognized"
+    assert result.message == "Encabezados de cuotas no reconocidos"
 
 
 def test_empty_captioned_goods_table_does_not_borrow_unit_rows():

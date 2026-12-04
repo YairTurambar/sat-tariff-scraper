@@ -8,6 +8,7 @@ query form becomes usable again, so no terminal interaction is required.
 from __future__ import annotations
 
 import logging
+import sys
 import time
 from typing import Callable
 
@@ -28,6 +29,20 @@ class CaptchaTimeoutError(RuntimeError):
 
 class CaptchaRequiredError(RuntimeError):
     """Raised when a CAPTCHA blocks progress and must be solved manually."""
+
+
+def alert_captcha() -> None:
+    """Signal once per manual wait without sending data to an external service."""
+    try:
+        if sys.platform == "win32":
+            import winsound
+
+            winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+        else:
+            sys.stderr.write("\a")
+            sys.stderr.flush()
+    except (OSError, RuntimeError):
+        logger.warning("No se pudo emitir el aviso sonoro del CAPTCHA.", exc_info=True)
 
 
 def wait_for_manual_captcha_resolution(
@@ -58,13 +73,14 @@ def wait_for_manual_captcha_resolution(
     emit = announce if announce is not None else print
     emit(MANUAL_INSTRUCTIONS)
     emit(WAITING_MESSAGE)
-    logger.warning("CAPTCHA detected. Manual resolution required in the browser; polling the DOM.")
+    alert_captcha()
+    logger.warning("CAPTCHA detectado. Se requiere resolución manual en el navegador; revisando el DOM.")
 
     deadline = monotonic() + max(timeout_seconds, 0.0)
     while True:
         if _ready():
             emit(RESOLVED_MESSAGE)
-            logger.info("CAPTCHA cleared and query enabled; continuing automatically.")
+            logger.info("CAPTCHA resuelto y consulta habilitada; continuando automáticamente.")
             return True
         if monotonic() >= deadline:
             break
@@ -72,7 +88,7 @@ def wait_for_manual_captcha_resolution(
             try:
                 prompt(ENTER_PROMPT)
             except EOFError:
-                logger.info("Interactive input unavailable; continuing with automatic polling only.")
+                logger.info("Entrada interactiva no disponible; continuando con revisión automática.")
                 require_enter = False
         else:
             sleep(poll_interval)

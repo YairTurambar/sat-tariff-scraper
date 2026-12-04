@@ -40,14 +40,14 @@ python -m sat_tariff run
 `run` only tries the Playwright-managed binary when it already exists on disk, so it fails fast
 instead of retrying downloads.
 
-## "No usable browser was found."
+## "No se encontró un navegador utilizable."
 
 No managed binary, no configured channel/path and no system browser was detected. Set
 `SAT_BROWSER_CHANNEL=chrome`, set `SAT_BROWSER_EXECUTABLE_PATH=...`, install Chrome/Edge/Chromium,
 or (only if the download works in your network) run `playwright install chromium`. Check
 `SAT_BROWSER_FALLBACK_TO_SYSTEM=true` if auto-detection is expected.
 
-## "SAT_BROWSER_EXECUTABLE_PATH points to ... which is not an existing file"
+## "SAT_BROWSER_EXECUTABLE_PATH apunta a ... que no es un archivo existente"
 
 Explicit configuration is never ignored silently. Correct the path, use `SAT_BROWSER_CHANNEL`, or
 unset the variable to auto-detect a system browser.
@@ -124,17 +124,17 @@ The SQLite database has no stored rows yet, or only empty section data.
 
 `completed` and `permanent_error` rows are not resumed automatically.
 
-## `HS_codes.txt exceeds the maximum of 500 non-empty lines.`
+## "El archivo supera el máximo de 500 líneas no vacías."
 
-The per-file limit is intentional. Split the master file and process every batch in one run:
+The limit applies only to explicit `--file` batch files. `run` and `validate-input` accept a master
+file of any size. To generate and execute 500-code batches automatically:
 
 ```powershell
-python -m sat_tariff prepare-batches
-python -m sat_tariff run-batches
+python -m sat_tariff run
 python -m sat_tariff export
 ```
 
-## `Batch manifest error: ... Vuelve a ejecutar 'python -m sat_tariff prepare-batches'.`
+## `Error en el manifiesto de lotes: ... Vuelve a ejecutar 'python -m sat_tariff prepare-batches'.`
 
 `run-batches`/`resume-batches` refuse to process a stale or damaged batch set and fail **before**
 opening the browser. Causes:
@@ -144,9 +144,10 @@ opening the browser. Causes:
 - a batch file is missing or was edited by hand.
 
 Run `python -m sat_tariff prepare-batches` again and then `python -m sat_tariff run-batches`.
-Batches are never regenerated automatically.
+`run` regenerates managed batches automatically; `resume`, `run-batches` and `resume-batches`
+never regenerate an existing manifest or its batches.
 
-## `Configuration error: SAT_BATCH_SIZE must be between 1 and 500`
+## `Error de configuración: SAT_BATCH_SIZE debe estar entre 1 y 500`
 
 `SAT_BATCH_SIZE` cannot exceed the per-file limit. Unset it or lower it:
 
@@ -156,7 +157,7 @@ Remove-Item Env:SAT_BATCH_SIZE -ErrorAction SilentlyContinue
 
 ## Chrome closed between batches / SAT asks for the CAPTCHA again
 
-Chrome stays open only while the same `run-batches`/`resume-batches` process keeps running. If the
+Chrome stays open only while the same `run`, `resume`, `run-batches` or `resume-batches` process keeps running. If the
 command ended, the terminal was closed or the machine rebooted, the browser was closed too and SAT
 may show a new CAPTCHA. Checkpoints are preserved; run `python -m sat_tariff resume-batches`, solve
 the CAPTCHA once in the browser and the remaining batches continue in the same session.
@@ -176,11 +177,26 @@ normally lets the initial manual CAPTCHA cover all files, but SAT can demand ano
 expiration or its own policy. Create the consolidated Excel after processing with
 `python -m sat_tariff export`.
 
-## `run-batches` reports `Processed 0 HS codes.`
+## `run-batches` reports `Procesados en esta ejecución: 0`
 
 Every code in the active manifest or supplied `--file` list is already `completed` (or
 `permanent_error`) in SQLite, so the browser is not opened. Build the workbook with
 `python -m sat_tariff export`.
+
+## CAPTCHA sound or focus does not work
+
+The application requests a system beep on Windows or emits a terminal bell elsewhere, and calls
+Playwright's `bring_to_front()` on the existing page. Muted audio, terminal bell settings, headless
+environments and OS focus restrictions may prevent a visible/audible alert. Keep a visible desktop
+and monitor the console; failed alert/focus requests are logged without cancelling manual resolution.
+
+## Summary shows failures or CAPTCHA-pending codes
+
+Read `<database_stem>_fallidos.txt` next to the SQLite file and run
+`python -m sat_tariff retry-failed` with the same `SAT_SQLITE_DB`. It uses persisted failures,
+not the current input file, and preserves section checkpoints. Permanent errors need manual review.
+Use `resume` (automatic master flow) or the original `resume-batches` command (explicit files)
+for codes not yet started. A nonzero extraction exit code means the run is not fully complete.
 
 ## Visual comparison is skipped
 

@@ -107,7 +107,7 @@ def table_to_labeled_dicts(
             values = [(data_cell_text or cell_text)(cell) for cell in cells]
             if any(values):
                 if strict_width and (len(cells) != len(headers) or any(cell.get("colspan", "1") != "1" for cell in cells)):
-                    raise ValueError("SAT table row does not match its headers")
+                    raise ValueError("La fila de la tabla SAT no coincide con sus encabezados")
                 extracted.append({header: values[i] if i < len(values) else "" for i, header in enumerate(headers)})
         return extracted
     return []

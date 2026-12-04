@@ -1,9 +1,9 @@
 # Procesamiento por lotes de más de 500 HS Codes
 
-El límite de **500 códigos por archivo** (`MAX_LINES`) se mantiene intacto: `validate-input` y
-`run` siguen rechazando un archivo con más líneas. Para proyectos con miles de códigos, el archivo
-maestro configurado en `SAT_INPUT_FILE` se divide en lotes y **todos los lotes se procesan en una
-sola ejecución, con una sola sesión persistente de Chrome**.
+`run` y `validate-input` aceptan archivos maestros de cualquier tamaño. `run` genera automáticamente
+lotes de **500 códigos** por defecto (`SAT_BATCH_SIZE`, máximo 500) y un manifiesto en
+`SAT_BATCH_DIRECTORY`. Los lotes generados y los TXT explícitos `--file` conservan el límite
+de 500 códigos. **Todos los lotes se procesan en una sola sesión persistente de Chrome y SQLite**.
 
 ## Por qué existía el problema
 
@@ -33,6 +33,11 @@ python -m sat_tariff prepare-batches
 python -m sat_tariff run-batches
 python -m sat_tariff export
 ```
+
+La preparación manual es opcional: `python -m sat_tariff run` prepara y ejecuta los lotes.
+Para ese flujo, usa `python -m sat_tariff resume` tras una interrupción; verifica el manifiesto
+existente sin regenerarlo. `run` vuelve a generar los archivos administrados del directorio de lotes,
+pero conserva los checkpoints de SQLite. No compartas ese directorio entre ejecuciones simultáneas.
 
 Recuperación tras una interrupción:
 
@@ -154,7 +159,8 @@ Ambos comandos:
 8. terminan con un resumen: total, completados previamente, procesados ahora, fallidos/pendientes y
    lotes recorridos.
 
-Si no quedan pendientes, el navegador no se abre y se informa `Processed 0 HS codes.`
+Si no quedan pendientes, el navegador no se abre y se informa `Procesados en esta ejecución: 0`.
+Los errores permanentes no se consideran completados en el resumen y producen salida `1`.
 
 Estados soportados al reanudar: `pending`, `in_progress`, `rights_completed`,
 `nomenclature_completed`, `restrictions_completed`, `quotas_completed`, `retryable_error` y
@@ -171,6 +177,13 @@ Lote 2/16 — 500 códigos
 [global 501/7578 | lote 1/500] HS 1234567890
 ```
 
+Además se muestra una barra con ETA, excluyendo las pausas de CAPTCHA. Cada CAPTCHA emite un
+aviso sonoro y solicita traer el navegador al frente, sin resolverlo ni reiniciar la sesión.
+El resumen distingue completados, fallidos, CAPTCHA y otros pendientes; genera
+`<nombre_base>_fallidos.txt` junto a SQLite. `python -m sat_tariff retry-failed` reintenta los errores
+recuperables y CAPTCHA desde esa base sin necesitar el TXT maestro; `resume`/`resume-batches`
+continúan los códigos no iniciados. Consulta el README para los códigos de salida y límites del aviso.
+
 ## Errores accionables
 
 | Situación | Resultado |
@@ -179,7 +192,7 @@ Lote 2/16 — 500 códigos
 | Versión de manifiesto incompatible | error explícito, sin procesar |
 | Archivo maestro modificado tras preparar | error antes de abrir Chrome |
 | Lote faltante o modificado | error antes de abrir Chrome |
-| `SAT_BATCH_SIZE` fuera de 1..500 | `Configuration error` al cargar la configuración |
+| `SAT_BATCH_SIZE` fuera de 1..500 | `Error de configuración` al cargar la configuración |
 
 Los lotes nunca se regeneran automáticamente como efecto secundario de `run-batches` o
 `resume-batches`.

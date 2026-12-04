@@ -307,7 +307,7 @@ def test_start_cleans_up_when_every_strategy_fails(monkeypatch, tmp_path):
     with pytest.raises(BrowserUnavailableError) as excinfo:
         BrowserSession(config=make_config(tmp_path)).start()
 
-    assert "No usable browser was found." in str(excinfo.value)
+    assert "No se encontró un navegador utilizable." in str(excinfo.value)
     assert instance.stopped is True
 
 

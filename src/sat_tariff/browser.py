@@ -19,10 +19,10 @@ from .config import AppConfig
 logger = logging.getLogger("sat_tariff.browser")
 
 NO_USABLE_BROWSER_MESSAGE = (
-    "No usable browser was found.\n"
-    "Set SAT_BROWSER_CHANNEL=chrome, set SAT_BROWSER_EXECUTABLE_PATH=..., or install a system "
-    "Chrome/Edge/Chromium browser.\n"
-    "The Playwright-managed Chromium download is optional when a system browser is available."
+    "No se encontró un navegador utilizable.\n"
+    "Configura SAT_BROWSER_CHANNEL=chrome, SAT_BROWSER_EXECUTABLE_PATH=... o instala "
+    "Chrome/Edge/Chromium en el sistema.\n"
+    "La descarga de Chromium de Playwright es opcional si hay un navegador del sistema disponible."
 )
 
 # JSF result sections are opened by submitting the query form to a temporary
@@ -89,14 +89,14 @@ def build_launch_strategies(
         path = Path(config.browser_executable_path)
         if not path.is_file():
             raise BrowserConfigurationError(
-                f"SAT_BROWSER_EXECUTABLE_PATH points to '{config.browser_executable_path}', "
-                "which is not an existing file. Fix the path, use SAT_BROWSER_CHANNEL=chrome "
-                "or msedge, or unset the variable to auto-detect a system browser."
+                f"SAT_BROWSER_EXECUTABLE_PATH apunta a '{config.browser_executable_path}', "
+                "que no es un archivo existente. Corrige la ruta, usa SAT_BROWSER_CHANNEL=chrome "
+                "o msedge, o elimina la variable para detectar un navegador del sistema."
             )
         return [
             LaunchStrategy(
                 kind="executable_path",
-                description=f"configured executable path ({path})",
+                description=f"ruta de ejecutable configurada ({path})",
                 executable_path=str(path),
             )
         ]
@@ -105,7 +105,7 @@ def build_launch_strategies(
         return [
             LaunchStrategy(
                 kind="channel",
-                description=f"configured channel '{config.browser_channel}'",
+                description=f"canal configurado '{config.browser_channel}'",
                 channel=config.browser_channel,
             )
         ]
@@ -114,7 +114,7 @@ def build_launch_strategies(
     managed = managed_browser if managed_browser is not None else browser_discovery.find_managed_chromium()
     if managed:
         strategies.append(
-            LaunchStrategy(kind="managed", description="Playwright-managed browser")
+            LaunchStrategy(kind="managed", description="navegador administrado por Playwright")
         )
     if config.browser_fallback_to_system:
         candidates = (
@@ -126,7 +126,7 @@ def build_launch_strategies(
             strategies.append(
                 LaunchStrategy(
                     kind="system",
-                    description=f"system browser ({candidate})",
+                    description=f"navegador del sistema ({candidate})",
                     executable_path=candidate,
                 )
             )
@@ -151,7 +151,7 @@ class BrowserSession:
             from playwright.sync_api import sync_playwright
         except Exception as exc:  # pragma: no cover - exercised via CLI tests
             raise BrowserUnavailableError(
-                "Playwright is not installed or could not be imported. Install with 'pip install -e .[dev]'."
+                "Playwright no está instalado o no pudo importarse. Instálalo con 'pip install -e .[dev]'."
             ) from exc
 
         self.config.ensure_directories()
@@ -172,16 +172,16 @@ class BrowserSession:
                         **strategy.launch_options(),
                     )
                 except Exception as exc:
-                    reason = "missing browser executable" if _is_missing_executable_error(exc) else type(exc).__name__
-                    logger.warning("Browser launch failed using %s: %s", strategy.description, reason)
+                    reason = "no se encontró el ejecutable del navegador" if _is_missing_executable_error(exc) else type(exc).__name__
+                    logger.warning("No se pudo iniciar el navegador con %s: %s", strategy.description, reason)
                     failures.append(f"{strategy.description}: {exc}")
                     continue
                 self.strategy = strategy
-                logger.info("Launched %s using %s", self.config.browser_type, strategy.description)
+                logger.info("Se inició %s con %s", self.config.browser_type, strategy.description)
                 break
             else:
                 raise BrowserUnavailableError(
-                    NO_USABLE_BROWSER_MESSAGE + "\nAttempts:\n" + "\n".join(f"- {item}" for item in failures)
+                    NO_USABLE_BROWSER_MESSAGE + "\nIntentos:\n" + "\n".join(f"- {item}" for item in failures)
                 )
             self.context.set_default_navigation_timeout(self.config.navigation_timeout_ms)
             self.context.set_default_timeout(self.config.action_timeout_ms)
@@ -197,7 +197,7 @@ class BrowserSession:
                 try:
                     self.context.close()
                 except Exception:
-                    logger.warning("Browser context could not be closed cleanly", exc_info=True)
+                    logger.warning("No se pudo cerrar correctamente el contexto del navegador", exc_info=True)
                 finally:
                     self.context = None
                     self.page = None

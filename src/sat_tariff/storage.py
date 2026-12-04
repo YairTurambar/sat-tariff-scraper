@@ -273,6 +273,22 @@ class Storage:
             (ProcessingState.completed.value, ProcessingState.permanent_error.value),
         ).fetchall()
 
+    def get_failed_codes(self) -> list[sqlite3.Row]:
+        """Return persisted failures independently of the current input file."""
+        return self.connection.execute(
+            """
+            SELECT code, raw_code, state
+            FROM hs_codes
+            WHERE state IN (?, ?, ?)
+            ORDER BY created_at, code
+            """,
+            (
+                ProcessingState.retryable_error.value,
+                ProcessingState.permanent_error.value,
+                ProcessingState.captcha_required.value,
+            ),
+        ).fetchall()
+
     def get_processed_sections(self, code: str) -> set[str]:
         processed: set[str] = set()
         for section, table_name in SECTION_TABLES.items():

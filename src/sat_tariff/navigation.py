@@ -21,6 +21,7 @@ from .extractors.quotas import parse_quotas
 from .extractors.restrictions import parse_restrictions
 from .extractors.rights_taxes import parse_rights_taxes
 from .models import HsCodeEntry, ProcessingState
+from .progress import RunProgress
 from .selectors import (
     CAPTCHA_INPUT_SELECTORS,
     HS_CODE_INPUT_SELECTORS,
@@ -126,6 +127,7 @@ class NavigationService:
     monotonic: Callable[[], float] = time.monotonic
     _portal_opened: bool = field(default=False, init=False)
     _section_counter: int = field(default=0, init=False)
+    _progress: RunProgress | None = field(default=None, init=False)
 
     # -- context helpers -------------------------------------------------
     def form_context(self):
@@ -141,7 +143,7 @@ class NavigationService:
         try:
             return context.locator(SAT_FORM_SELECTOR).count() > 0
         except Exception:
-            logger.debug("Could not check frmBuscar presence", exc_info=True)
+            logger.debug("No se pudo comprobar la presencia de frmBuscar", exc_info=True)
             return False
 
     # -- CAPTCHA ---------------------------------------------------------
@@ -153,7 +155,7 @@ class NavigationService:
                 if locator.count() > 0 and locator.first.is_visible():
                     return True
             except Exception:
-                logger.debug("Could not check CAPTCHA selector %s", selector, exc_info=True)
+                logger.debug("No se pudo comprobar el selector CAPTCHA %s", selector, exc_info=True)
                 continue
         return False
 
@@ -165,7 +167,7 @@ class NavigationService:
         try:
             return bool(locator.is_visible() and locator.is_enabled() and locator.is_editable())
         except Exception:
-            logger.debug("Could not check HS code input availability", exc_info=True)
+            logger.debug("No se pudo comprobar la disponibilidad del campo de código HS", exc_info=True)
             return False
 
     def ensure_captcha_cleared(self, code: str) -> bool:
@@ -177,17 +179,27 @@ class NavigationService:
 
         if not self.is_captcha_active():
             return False
-        self.storage.update_state(code, ProcessingState.captcha_required, "CAPTCHA requires manual resolution")
-        wait_for_manual_captcha_resolution(
-            self.is_captcha_active,
-            self.is_query_enabled,
-            timeout_seconds=self.config.captcha_timeout_seconds,
-            poll_interval=self.config.captcha_poll_interval_seconds,
-            require_enter=self.config.captcha_require_enter,
-            sleep=self.sleep,
-            monotonic=self.monotonic,
-            announce=self.announce,
-        )
+        self.storage.update_state(code, ProcessingState.captcha_required, "El CAPTCHA requiere resolución manual")
+        if self._progress is not None:
+            self._progress.pause()
+        try:
+            try:
+                self.browser_session.page.bring_to_front()
+            except Exception:
+                logger.warning("No se pudo traer el navegador al frente para el CAPTCHA.", exc_info=True)
+            wait_for_manual_captcha_resolution(
+                self.is_captcha_active,
+                self.is_query_enabled,
+                timeout_seconds=self.config.captcha_timeout_seconds,
+                poll_interval=self.config.captcha_poll_interval_seconds,
+                require_enter=self.config.captcha_require_enter,
+                sleep=self.sleep,
+                monotonic=self.monotonic,
+                announce=self.announce,
+            )
+        finally:
+            if self._progress is not None:
+                self._progress.resume()
         self.storage.update_state(code, ProcessingState.in_progress)
         return True
 
@@ -218,8 +230,8 @@ class NavigationService:
         try:
             url = page.url
         except Exception:
-            logger.debug("Could not read page URL while diagnosing missing form", exc_info=True)
-            url = "unknown"
+            logger.debug("No se pudo leer la URL al diagnosticar el formulario ausente", exc_info=True)
+            url = "desconocida"
         if self.is_captcha_active():
             reason = "CAPTCHA activo"
         elif not self.has_form():
@@ -235,7 +247,7 @@ class NavigationService:
         try:
             return bundle.hs_code_input().input_value() or ""
         except Exception:
-            logger.debug("Could not read HS code input value", exc_info=True)
+            logger.debug("No se pudo leer el valor del código HS", exc_info=True)
             return ""
 
     def _results_available(self) -> bool:
@@ -294,11 +306,11 @@ class NavigationService:
         try:
             page.screenshot(path=str(artifacts_dir / f"{stamp}.png"), full_page=True)
         except Exception:
-            logger.debug("Screenshot capture failed for %s/%s", code, section, exc_info=True)
+            logger.debug("No se pudo capturar la pantalla para %s/%s", code, section, exc_info=True)
         try:
             html = self._sanitize_html(section_html if section_html is not None else page.content())
         except Exception:
-            logger.debug("HTML evidence capture failed for %s/%s", code, section, exc_info=True)
+            logger.debug("No se pudo capturar el HTML para %s/%s", code, section, exc_info=True)
             html = ""
         (artifacts_dir / f"{stamp}.html").write_text(html, encoding="utf-8")
         diagnostics = {
@@ -322,7 +334,7 @@ class NavigationService:
             return bool(probe())
         except Exception:
             logger.debug(
-                "Diagnostic boolean probe failed: %s",
+                "Falló la comprobación booleana de diagnóstico: %s",
                 getattr(probe, "__name__", type(probe).__name__),
                 exc_info=True,
             )
@@ -332,14 +344,14 @@ class NavigationService:
         try:
             return self.browser_session.page.url
         except Exception:
-            logger.debug("Could not read page URL for diagnostics", exc_info=True)
-            return "unknown"
+            logger.debug("No se pudo leer la URL para el diagnóstico", exc_info=True)
+            return "desconocida"
 
     def _frame_urls(self) -> list[str]:
         try:
             return [getattr(frame, "url", "") for frame in (getattr(self.browser_session.page, "frames", []) or [])]
         except Exception:
-            logger.debug("Could not read frame URLs for diagnostics", exc_info=True)
+            logger.debug("No se pudieron leer las URL de los marcos para el diagnóstico", exc_info=True)
             return []
 
     # -- sections --------------------------------------------------------
@@ -384,14 +396,14 @@ class NavigationService:
                     {"formSelector": SAT_FORM_SELECTOR, "marker": marker, "previousTarget": previous_target},
                 )
             except Exception:
-                logger.debug("Could not restore frmBuscar after section '%s'", label, exc_info=True)
+                logger.debug("No se pudo restaurar frmBuscar después de la sección '%s'", label, exc_info=True)
         return html
 
     # -- orchestration ---------------------------------------------------
     def _handle_failure(self, code: str, section: str, exc: Exception, *, section_html: str | None = None) -> None:
         """Persist evidence and a resumable state for a failed step."""
 
-        logger.error("HS %s stage %s: %s", code, section, exc)
+        logger.error("HS %s etapa %s: %s", code, section, exc)
         self.capture_evidence(code, section, exc, section_html=section_html)
         if isinstance(exc, (CaptchaRequiredError, CaptchaTimeoutError)):
             # CAPTCHA pauses are never permanent and never discard checkpoints.
@@ -441,7 +453,7 @@ class NavigationService:
                 status = getattr(result, "status", "")
                 if status in FAILED_SECTION_STATUSES:
                     raise SectionNavigationError(
-                        f"{section}: {status}; {getattr(result, 'message', '') or 'unrecognized or incomplete SAT response'}"
+                        f"{label}: {status}; {getattr(result, 'message', '') or 'respuesta SAT incompleta o no reconocida'}"
                     )
                 if section == "nomenclature":
                     goods_codes = [
@@ -449,7 +461,7 @@ class NavigationService:
                         if getattr(record, "record_type", "") == "goods" and getattr(record, "code", "")
                     ]
                     if any(not _digits(entry.normalized_code).startswith(code) for code in goods_codes):
-                        raise SectionNavigationError(f"nomenclature: goods code does not match HS {entry.normalized_code}")
+                        raise SectionNavigationError(f"Nomenclatura: el código de mercancías no coincide con HS {entry.normalized_code}")
                 self.storage.save_section_rows(entry.normalized_code, section, result.rows, section_status=result.status)
                 self.storage.update_state(entry.normalized_code, SECTION_PROGRESS[section])
                 status = getattr(result, "status", "")
@@ -487,7 +499,7 @@ class NavigationService:
                 raise
             except Exception as exc:
                 logger.debug(
-                    "HS %s processing attempt %s failed",
+                    "HS %s: falló el intento de procesamiento %s",
                     entry.normalized_code, attempt, exc_info=True,
                 )
                 last_error = exc
@@ -495,7 +507,7 @@ class NavigationService:
                     break
                 self.sleep(self.config.retry_backoff_factor * attempt)
         if last_error is not None:
-            logger.error("HS %s failed: %s", entry.normalized_code, last_error)
+            logger.error("HS %s falló: %s", entry.normalized_code, last_error)
         if self.config.delay_between_codes_seconds > 0:
             self.sleep(self.config.delay_between_codes_seconds)
         return last_error
@@ -521,22 +533,29 @@ class NavigationService:
         already solved CAPTCHA survive the batch boundaries.
         """
 
-        self.open_portal()
         total_codes = sum(len(batch.entries) for batch in batches)
         total_batches = len(batches)
         failures: list[Exception] = []
         global_index = 0
-        for batch_index, batch in enumerate(batches, start=1):
-            batch_total = getattr(batch, "total_batches", total_batches) or total_batches
-            batch_number = getattr(batch, "number", batch_index)
-            pending = len(batch.entries)
-            self.announce(f"Lote {batch_number}/{batch_total} — {pending} códigos")
-            for position_in_batch, entry in enumerate(batch.entries, start=1):
-                global_index += 1
-                position = f"[global {global_index}/{total_codes} | lote {position_in_batch}/{pending}] "
-                error = self._process_with_retries(entry, position=position, force_restart=force_restart)
-                if error is not None:
-                    failures.append(error)
+        with RunProgress(total_codes, monotonic=self.monotonic) as progress:
+            self._progress = progress
+            try:
+                self.open_portal()
+                for batch_index, batch in enumerate(batches, start=1):
+                    batch_total = getattr(batch, "total_batches", total_batches) or total_batches
+                    batch_number = getattr(batch, "number", batch_index)
+                    pending = len(batch.entries)
+                    progress.set_batch(batch_number, batch_total)
+                    self.announce(f"Lote {batch_number}/{batch_total} — {pending} códigos")
+                    for position_in_batch, entry in enumerate(batch.entries, start=1):
+                        global_index += 1
+                        position = f"[global {global_index}/{total_codes} | lote {position_in_batch}/{pending}] "
+                        error = self._process_with_retries(entry, position=position, force_restart=force_restart)
+                        progress.advance()
+                        if error is not None:
+                            failures.append(error)
+            finally:
+                self._progress = None
         if failures:
             raise failures[0]
 

@@ -31,10 +31,10 @@ def classify_hs_code(raw_code: str) -> tuple[str, bool, list[str]]:
     suspicious = False
     if not (normalized.isascii() and normalized.isdigit()):
         suspicious = True
-        notes.append("contains characters outside ASCII digits 0-9")
+        notes.append("contiene caracteres distintos de los dígitos ASCII 0-9")
     if not (MIN_HS_LENGTH <= len(normalized) <= MAX_HS_LENGTH):
         suspicious = True
-        notes.append(f"length outside expected range {MIN_HS_LENGTH}-{MAX_HS_LENGTH}")
+        notes.append(f"longitud fuera del intervalo esperado {MIN_HS_LENGTH}-{MAX_HS_LENGTH}")
     return normalized, suspicious, notes
 
 
@@ -56,9 +56,9 @@ def validate_hs_codes(
     stripped = [line.strip() for line in lines if line.strip()]
     total_lines = len(stripped)
     if total_lines == 0:
-        raise InputValidationError("HS_codes.txt must contain at least 1 non-empty line.")
+        raise InputValidationError("El archivo debe contener al menos 1 línea no vacía.")
     if max_lines is not None and total_lines > max_lines:
-        raise InputValidationError(f"HS_codes.txt exceeds the maximum of {max_lines} non-empty lines.")
+        raise InputValidationError(f"El archivo supera el máximo de {max_lines} líneas no vacías.")
 
     duplicate_codes: list[str] = []
     suspicious_codes: list[str] = []
@@ -97,7 +97,7 @@ def validate_hs_code_file(
         lines = file_path.read_text(encoding="utf-8-sig").splitlines()
     except UnicodeDecodeError as exc:
         raise InputValidationError(
-            f"Cannot decode '{file_path}'. Save the file as UTF-8 (with or without BOM); "
-            "UTF-16 and other encodings are not supported."
+            f"No se puede decodificar '{file_path}'. Guarda el archivo como UTF-8 (con o sin BOM); "
+            "UTF-16 y otras codificaciones no son compatibles."
         ) from exc
     return validate_hs_codes(lines, invalid_policy=invalid_policy, max_lines=max_lines)

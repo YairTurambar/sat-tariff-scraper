@@ -20,12 +20,12 @@ class OutputValidationError(ValueError):
 def validate_workbook_structure(path: str | Path) -> None:
     workbook = load_workbook(path)
     if workbook.sheetnames != EXPECTED_SHEETS:
-        raise OutputValidationError(f"Unexpected sheet order: {workbook.sheetnames}")
+        raise OutputValidationError(f"Orden de hojas inesperado: {workbook.sheetnames}")
 
     nomenclature = workbook["Nomenclatura"]
     merged_ranges = {str(cell_range) for cell_range in nomenclature.merged_cells.ranges}
     if not any(cell_range.startswith("I1:J1") for cell_range in merged_ranges):
-        raise OutputValidationError("Nomenclatura sheet is missing the merged 'Unidades de medida' header.")
+        raise OutputValidationError("Falta el encabezado combinado 'Unidades de medida' en Nomenclatura.")
 
     rights_headers = [cell.value for cell in workbook["Derechos e impuestos"][1]]
     rights_row2 = [cell.value for cell in workbook["Derechos e impuestos"][2]]
@@ -37,7 +37,7 @@ def validate_workbook_structure(path: str | Path) -> None:
         child = workbook["Nomenclatura"].cell(row=2, column=column_index).value
         nomenclature_headers.append(child or parent)
     if rights_headers[:4] != ["HS_Code", "Status", "Overall_Status", "Código"]:
-        raise OutputValidationError("Unexpected Derechos e impuestos headers.")
+        raise OutputValidationError("Encabezados inesperados en Derechos e impuestos.")
     positional_headers = sorted(
         header
         for header in rights_headers
@@ -45,13 +45,13 @@ def validate_workbook_structure(path: str | Path) -> None:
     )
     if positional_headers:
         raise OutputValidationError(
-            "Derechos e impuestos leaks positional columns (table numbers never identify an "
-            f"agreement): {positional_headers}"
+            "Derechos e impuestos contiene columnas posicionales (los números de tabla no identifican "
+            f"un acuerdo): {positional_headers}"
         )
     if restrictions_headers[:4] != ["HS_Code", "Status", "Overall_Status", "Código"]:
-        raise OutputValidationError("Unexpected Restricciones headers.")
+        raise OutputValidationError("Encabezados inesperados en Restricciones.")
     if quotas_headers != QUOTAS_HEADERS:
-        raise OutputValidationError("Unexpected Cuotas headers.")
+        raise OutputValidationError("Encabezados inesperados en Cuotas.")
     for sheet_name, headers in {
         "Derechos e impuestos": rights_headers + rights_row2,
         "Nomenclatura": nomenclature_headers,
@@ -60,4 +60,4 @@ def validate_workbook_structure(path: str | Path) -> None:
     }.items():
         leaked = FORBIDDEN_EXPORT_COLUMNS.intersection({header for header in headers if header})
         if leaked:
-            raise OutputValidationError(f"{sheet_name} leaks forbidden headers: {sorted(leaked)}")
+            raise OutputValidationError(f"{sheet_name} contiene encabezados prohibidos: {sorted(leaked)}")

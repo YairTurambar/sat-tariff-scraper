@@ -109,6 +109,184 @@ def explicit_args(command: str, paths: list[Path]) -> list[str]:
     return [command, *[argument for path in paths for argument in ("--file", str(path))]]
 
 
+def test_run_automatically_generates_500_code_batches_and_keeps_one_session(
+    tmp_path, monkeypatch, capsys, fake_env
+):
+    from sat_tariff.batches import load_manifest, verify_manifest
+
+    page, recorder, services = fake_env
+    config = make_config(tmp_path)
+    config.input_file = write_master(tmp_path, 1001)
+    prepare_cli_env(monkeypatch, config)
+
+    assert cli.main(["run"]) == 0
+
+    manifest = load_manifest(config.batch_directory)
+    verify_manifest(manifest)
+    assert [batch.count for batch in manifest.batches] == [500, 500, 1]
+    assert recorder.enter_count == recorder.exit_count == 1
+    assert len([event for event in page.events if event[0] == "goto"]) == 1
+    assert "Completados: 1001" in capsys.readouterr().out
+    failure_file = config.sqlite_db.with_name(f"{config.sqlite_db.stem}_fallidos.txt")
+    assert failure_file.read_text(encoding="utf-8") == ""
+
+    assert cli.main(["resume"]) == 0
+    assert recorder.enter_count == 1
+    storage = Storage(config.sqlite_db)
+    try:
+        assert storage.get_status_summary() == {"completed": 1001}
+        assert all(storage.get_code(f"{index:010d}")["attempts"] == 1 for index in (0, 500, 1000))
+    finally:
+        storage.close()
+
+
+def test_resume_rejects_modified_master_without_regenerating_batches(
+    tmp_path, monkeypatch, capsys, fake_env
+):
+    _page, recorder, _services = fake_env
+    config = batch_config(tmp_path, total=3, batch_size=2)
+    prepare_cli_env(monkeypatch, config)
+    before = (config.batch_directory / "manifest.json").read_bytes()
+    config.input_file.write_text("0101210000\n", encoding="utf-8")
+
+    assert cli.main(["resume"]) == 1
+
+    assert "cambió después de preparar" in capsys.readouterr().err
+    assert (config.batch_directory / "manifest.json").read_bytes() == before
+    assert recorder.enter_count == 0
+
+
+def test_run_reports_failures_continues_and_retry_uses_sqlite_without_input(
+    tmp_path, monkeypatch, capsys, fake_env
+):
+    page, recorder, _services = fake_env
+    config = make_config(tmp_path)
+    config.input_file = write_master(tmp_path, 3)
+    prepare_cli_env(monkeypatch, config)
+    original = NavigationService.open_section_html
+
+    def fail_one(self, section):
+        if page.hs_input.value == "0000000001" and section == "nomenclature":
+            raise RuntimeError("fallo de prueba")
+        return original(self, section)
+
+    monkeypatch.setattr(NavigationService, "open_section_html", fail_one)
+
+    assert cli.main(["run"]) == 1
+    out = capsys.readouterr().out
+    assert "Completados: 2" in out
+    assert "Fallidos: 1" in out
+    assert "retry-failed" in out
+    failure_file = config.sqlite_db.with_name(f"{config.sqlite_db.stem}_fallidos.txt")
+    assert failure_file.read_text(encoding="utf-8") == "0000000001\n"
+
+    config.input_file.unlink()
+    monkeypatch.setattr(NavigationService, "open_section_html", original)
+    assert cli.main(["retry-failed"]) == 0
+    assert failure_file.read_text(encoding="utf-8") == ""
+    assert recorder.enter_count == recorder.exit_count == 2
+    storage = Storage(config.sqlite_db)
+    try:
+        assert storage.get_status_summary() == {"completed": 3}
+        assert storage.get_code("0000000000")["attempts"] == 1
+        assert storage.get_code("0000000001")["attempts"] == 2
+        assert storage.get_code("0000000002")["attempts"] == 1
+    finally:
+        storage.close()
+
+
+def test_captcha_timeout_reports_completed_blocked_and_unstarted_codes(
+    tmp_path, monkeypatch, capsys, fake_env
+):
+    page, _recorder, _services = fake_env
+    config = make_config(tmp_path)
+    config.input_file = write_master(tmp_path, 3)
+    prepare_cli_env(monkeypatch, config)
+
+    def on_search():
+        page.sections_present = True
+        page.captcha_visible = page.hs_input.value == "0000000001"
+
+    def timeout(*args, **kwargs):
+        raise captcha_module.CaptchaTimeoutError("Tiempo de CAPTCHA agotado")
+
+    page.on_search_click = on_search
+    monkeypatch.setattr(navigation_module, "wait_for_manual_captcha_resolution", timeout)
+
+    assert cli.main(["run"]) == 1
+    out = capsys.readouterr().out
+    assert "Completados: 1" in out
+    assert "Fallidos: 0" in out
+    assert "Pendientes de CAPTCHA: 1" in out
+    assert "Otros pendientes: 1" in out
+    failure_file = config.sqlite_db.with_name(f"{config.sqlite_db.stem}_fallidos.txt")
+    assert failure_file.read_text(encoding="utf-8") == "0000000001\n"
+    storage = Storage(config.sqlite_db)
+    try:
+        assert storage.get_code("0000000002")["state"] == "pending"
+    finally:
+        storage.close()
+
+
+def test_interrupt_still_reports_and_preserves_partial_progress(
+    tmp_path, monkeypatch, capsys, fake_env
+):
+    _page, _recorder, _services = fake_env
+    config = make_config(tmp_path)
+    config.input_file = write_master(tmp_path, 3)
+    prepare_cli_env(monkeypatch, config)
+    original = NavigationService.process_code
+
+    def interrupt(self, entry, **kwargs):
+        if entry.normalized_code == "0000000001":
+            raise KeyboardInterrupt
+        return original(self, entry, **kwargs)
+
+    monkeypatch.setattr(NavigationService, "process_code", interrupt)
+    assert cli.main(["run"]) == 130
+    out = capsys.readouterr().out
+    assert "Completados: 1" in out
+    assert "Otros pendientes: 2" in out
+    assert config.sqlite_db.with_name(f"{config.sqlite_db.stem}_fallidos.txt").exists()
+
+
+def test_retry_failed_preserves_permanent_errors_and_unstarted_codes(
+    tmp_path, monkeypatch, capsys, fake_env
+):
+    _page, recorder, _services = fake_env
+    config = make_config(tmp_path)
+    prepare_cli_env(monkeypatch, config)
+    storage = Storage(config.sqlite_db)
+    try:
+        for code, state in (
+            ("0000000001", ProcessingState.completed),
+            ("0000000002", ProcessingState.pending),
+            ("0000000003", ProcessingState.permanent_error),
+            ("0000000004", ProcessingState.captcha_required),
+        ):
+            storage.upsert_code(code, code, state)
+    finally:
+        storage.close()
+
+    assert cli.main(["retry-failed"]) == 1
+    out = capsys.readouterr().out
+    assert "Completados: 1" in out
+    assert "Fallidos: 1" in out
+    assert "error permanente" in out
+    assert recorder.enter_count == 1
+    storage = Storage(config.sqlite_db)
+    try:
+        assert storage.get_code("0000000001")["attempts"] == 0
+        assert storage.get_code("0000000002")["state"] == "pending"
+        assert storage.get_code("0000000003")["state"] == "permanent_error"
+        assert storage.get_code("0000000004")["state"] == "completed"
+    finally:
+        storage.close()
+    assert config.sqlite_db.with_name(f"{config.sqlite_db.stem}_fallidos.txt").read_text(
+        encoding="utf-8"
+    ) == "0000000003\n"
+
+
 # 14-17. one session, one service, one page.goto() ------------------------
 def test_run_batches_uses_a_single_browser_session(tmp_path, monkeypatch, capsys, fake_env):
     page, recorder, services = fake_env
@@ -123,8 +301,8 @@ def test_run_batches_uses_a_single_browser_session(tmp_path, monkeypatch, capsys
     assert len([event for event in page.events if event[0] == "goto"]) == 1
 
     out = capsys.readouterr().out
-    assert "Processed 6 HS codes." in out
-    assert "Lotes recorridos: 3" in out
+    assert "Procesados en esta ejecución: 6" in out
+    assert "Completados: 6" in out
     announced = [message for kind, message in page.events if kind == "say"]
     assert "Lote 1/3 — 2 códigos" in announced
     assert "Lote 3/3 — 2 códigos" in announced
@@ -155,7 +333,7 @@ def test_progress_is_global_and_per_batch(tmp_path, monkeypatch, fake_env):
 
 # 18 & 19. CAPTCHA solved once, and reappearing later ---------------------
 def test_captcha_solved_once_covers_every_batch(tmp_path, monkeypatch, fake_env):
-    page, recorder, _services = fake_env
+    page, recorder, services = fake_env
     page.captcha_visible = True
     page.hs_input.enabled = False
     config = batch_config(tmp_path, total=4, batch_size=2)
@@ -166,6 +344,7 @@ def test_captcha_solved_once_covers_every_batch(tmp_path, monkeypatch, fake_env)
 
     def fake_wait(is_active, is_ready, **kwargs):
         waits["count"] += 1
+        assert services[0]._progress.paused_at is not None
         page.captcha_visible = False
         page.hs_input.enabled = True
         kwargs["announce"](captcha_module.RESOLVED_MESSAGE)
@@ -179,6 +358,7 @@ def test_captcha_solved_once_covers_every_batch(tmp_path, monkeypatch, fake_env)
     assert waits["count"] == 1
     assert recorder.enter_count == 1
     assert len([event for event in page.events if event[0] == "goto"]) == 1
+    assert len([event for event in page.events if event[0] == "bring_to_front"]) == 1
 
 
 def test_captcha_reappearing_in_a_later_batch_pauses_without_restarting(tmp_path, monkeypatch, fake_env):
@@ -233,7 +413,7 @@ def test_completed_codes_are_not_reextracted_and_missing_codes_are(tmp_path, mon
 
     out = capsys.readouterr().out
     assert "Completados previamente: 1" in out
-    assert "Processed 3 HS codes." in out
+    assert "Procesados en esta ejecución: 3" in out
     announced = [message for kind, message in page.events if kind == "say" and "HS " in message]
     assert all("HS 0000000000" not in message for message in announced)
     assert any("HS 0000000003" in message for message in announced)
@@ -302,7 +482,7 @@ def test_no_pending_codes_does_not_open_the_browser(tmp_path, monkeypatch, capsy
 
     assert cli.main(["run-batches"]) == 0
     out = capsys.readouterr().out
-    assert "Processed 0 HS codes." in out
+    assert "Procesados en esta ejecución: 0" in out
     assert recorder.enter_count == 0
 
 
@@ -374,7 +554,7 @@ def test_run_batches_accepts_an_explicit_directory(tmp_path, monkeypatch, capsys
 
     assert cli.main(["run-batches", "--directory", str(config.batch_directory)]) == 0
 
-    assert "Processed 2 HS codes." in capsys.readouterr().out
+    assert "Procesados en esta ejecución: 2" in capsys.readouterr().out
     assert recorder.enter_count == 1
 
 
@@ -486,7 +666,7 @@ def test_resume_explicit_files_skips_completed_and_preserves_checkpoints(
     finally:
         storage.close()
 
-    assert cli.main(explicit_args("resume-batches", files)) == 0
+    assert cli.main(explicit_args("resume-batches", files)) == 1
 
     processed = [message.split("HS ")[1] for kind, message in page.events if kind == "say" and "HS " in message]
     assert processed == ["0000000002", "0000000003"]
@@ -507,8 +687,8 @@ def test_resume_explicit_files_skips_completed_and_preserves_checkpoints(
     [
         (None, True, "input.txt"),
         ("bad\n", False, "procesables"),
-        (" \n\n", False, "at least 1 non-empty line"),
-        ("".join(f"{index:010d}\n" for index in range(501)), False, "maximum of 500"),
+        (" \n\n", False, "al menos 1 línea no vacía"),
+        ("".join(f"{index:010d}\n" for index in range(501)), False, "máximo de 500"),
     ],
     ids=["missing", "invalid", "empty", "over-limit"],
 )
@@ -535,7 +715,7 @@ def test_explicit_file_invalid_encoding_fails_before_browser(tmp_path, monkeypat
     path.write_bytes(b"\xff")
 
     assert cli.main(explicit_args("run-batches", [path])) == 1
-    assert "Explicit batch file error" in capsys.readouterr().err
+    assert "Error en archivo de lote explícito" in capsys.readouterr().err
     assert recorder.enter_count == 0
 
 

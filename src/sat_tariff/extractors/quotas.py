@@ -29,7 +29,7 @@ def _quota_cell_text(cell: Tag) -> str:
                 if any(cell_text(item) for item in direct_cells(row))
             )
     if cell.find("table") is not None:
-        raise ValueError("Unrecognized nested quota table")
+        raise ValueError("Tabla anidada de cuotas no reconocida")
     return cell_text(cell)
 
 
@@ -76,7 +76,7 @@ def parse_quotas(html: str) -> ExtractionResult[QuotaRecord]:
         except ValueError as exc:
             return ExtractionResult(rows=[], status="extraction_error", message=str(exc))
         if not quota_rows:
-            return ExtractionResult(rows=[], status="extraction_error", message="Quota headers not recognized")
+            return ExtractionResult(rows=[], status="extraction_error", message="Encabezados de cuotas no reconocidos")
         for row in quota_rows:
             fields = {
                 field: row.get(ascii_upper(normalize_label(header)), "")
@@ -108,4 +108,4 @@ def parse_quotas(html: str) -> ExtractionResult[QuotaRecord]:
     meaningful_text = next((normalize_text(element.get_text(" ", strip=True)) for element in soup.find_all(["div", "span", "p", "li"]) if normalize_text(element.get_text(" ", strip=True))), "")
     if meaningful_text:
         return ExtractionResult(rows=[QuotaRecord(treatment_name="TRATAMIENTO GENERAL", message=meaningful_text, source_status="extraction_error")], status="extraction_error")
-    return ExtractionResult(rows=[], status="extraction_error", message="Quota section not recognized")
+    return ExtractionResult(rows=[], status="extraction_error", message="Sección Cuotas no reconocida")

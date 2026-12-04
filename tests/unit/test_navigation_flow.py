@@ -9,6 +9,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 import json
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -144,6 +146,9 @@ class FakePage:
         self.events.append(("goto", url))
         self.url = url
 
+    def bring_to_front(self):
+        self.events.append(("bring_to_front", None))
+
     def screenshot(self, **kwargs):
         Path(kwargs["path"]).write_bytes(b"png")
 
@@ -221,6 +226,7 @@ def make_config(tmp_path: Path, **overrides) -> AppConfig:
         delay_between_codes_seconds=0.0,
         captcha_poll_interval_seconds=0.0,
         max_retries=0,
+        batch_directory=tmp_path / "batches",
     )
     for key, value in overrides.items():
         setattr(config, key, value)
@@ -266,8 +272,8 @@ def test_form_context_logs_page_and_frame_errors_and_keeps_searching(caplog):
     with caplog.at_level("DEBUG", logger="sat_tariff.selectors"):
         assert find_form_context(page) is valid_frame
 
-    assert "main page" in caplog.text
-    assert "in a frame" in caplog.text
+    assert "página principal" in caplog.text
+    assert "en un marco" in caplog.text
     assert len(caplog.records) == 2
     assert all(record.exc_info[0] is RuntimeError for record in caplog.records)
 
@@ -296,8 +302,8 @@ def test_evidence_capture_logs_failures_and_still_writes_diagnostics(tmp_path, m
         with caplog.at_level("DEBUG", logger="sat_tariff.navigation"):
             service.capture_evidence("0101210000", "search", ValueError("search failed"))
 
-        assert "Screenshot capture failed for 0101210000/search" in caplog.text
-        assert "HTML evidence capture failed for 0101210000/search" in caplog.text
+        assert "No se pudo capturar la pantalla para 0101210000/search" in caplog.text
+        assert "No se pudo capturar el HTML para 0101210000/search" in caplog.text
         assert all(record.exc_info[0] is RuntimeError for record in caplog.records)
         diagnostic = next(service.config.artifacts_dir.glob("*.json"))
         assert json.loads(diagnostic.read_text(encoding="utf-8"))["error"] == "search failed"
@@ -321,7 +327,7 @@ def test_section_restore_failure_is_logged_without_discarding_html(tmp_path, mon
     try:
         with caplog.at_level("DEBUG", logger="sat_tariff.navigation"):
             assert service.open_section_html("rights") == SECTION_HTML
-        assert "Could not restore frmBuscar" in caplog.text
+        assert "No se pudo restaurar frmBuscar" in caplog.text
         assert caplog.records[0].exc_info[0] is RuntimeError
         assert page.popups == []
     finally:
@@ -364,7 +370,7 @@ def test_invalid_nomenclature_keeps_checkpoint_and_popup_evidence(tmp_path, monk
         assert storage.get_code("0210110000")["state"] == "retryable_error"
         assert storage.get_processed_sections("0210110000") == {"rights"}
         assert storage.load_all_for_export()[0]["rights"]["rows"] == [{"value": "5%"}]
-        assert "0210110000 stage nomenclature" in caplog.text
+        assert "0210110000 etapa nomenclature" in caplog.text
         evidence = list(service.config.artifacts_dir.glob("*-nomenclature-*.html"))
         assert len(evidence) == 1
         assert ("sesión ha expirado" if fixture else "Unrecognized SAT response") in evidence[0].read_text(encoding="utf-8")
@@ -422,7 +428,7 @@ def test_mismatched_goods_response_is_rejected_before_persistence(tmp_path, monk
     html = html.replace("0210.11.0000", goods_code)
     monkeypatch.setattr(NavigationService, "open_section_html", lambda self, section: html)
     try:
-        with pytest.raises(SectionNavigationError, match="does not match"):
+        with pytest.raises(SectionNavigationError, match="no coincide"):
             service.process_code(entry("0210120000"))
         assert "nomenclature" not in storage.get_processed_sections("0210120000")
         assert storage.get_code("0210120000")["state"] == "retryable_error"
@@ -492,6 +498,64 @@ def test_captcha_wait_does_not_prompt_by_default():
         announce=lambda message: None,
     )
     assert calls == ["poll"]
+
+
+def test_captcha_alert_is_emitted_once_per_wait_and_not_when_ready(monkeypatch):
+    alerts = []
+    monkeypatch.setattr(captcha_module, "alert_captcha", lambda: alerts.append("alert"))
+    states = iter([True, True, True, False])
+    wait_for_manual_captcha_resolution(
+        lambda: next(states), lambda: True,
+        sleep=lambda _: None, monotonic=lambda: 0.0, announce=lambda _: None,
+    )
+    assert alerts == ["alert"]
+
+    wait_for_manual_captcha_resolution(lambda: False, lambda: True)
+    assert alerts == ["alert"]
+
+
+def test_windows_captcha_alert_uses_system_sound(monkeypatch):
+    calls = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "winsound", SimpleNamespace(
+        MB_ICONEXCLAMATION=48, MessageBeep=lambda flag: calls.append(flag),
+    ))
+    captcha_module.alert_captcha()
+    assert calls == [48]
+
+
+def test_captcha_sound_failure_is_logged_without_blocking(monkeypatch, caplog):
+    def fail(_flag):
+        raise RuntimeError("sin dispositivo de sonido")
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "winsound", SimpleNamespace(
+        MB_ICONEXCLAMATION=48, MessageBeep=fail,
+    ))
+    captcha_module.alert_captcha()
+    assert "No se pudo emitir el aviso sonoro" in caplog.text
+
+
+def test_captcha_focus_failure_does_not_prevent_manual_resolution(tmp_path, monkeypatch, caplog):
+    page = FakePage()
+    page.captcha_visible = True
+    service, storage = make_service(tmp_path, page)
+
+    def fail_focus():
+        raise RuntimeError("el sistema impide cambiar el foco")
+
+    def solve(*args, **kwargs):
+        page.captcha_visible = False
+
+    monkeypatch.setattr(page, "bring_to_front", fail_focus)
+    monkeypatch.setattr(navigation_module, "wait_for_manual_captcha_resolution", solve)
+    try:
+        storage.upsert_code("0101210000", "0101210000")
+        assert service.ensure_captcha_cleared("0101210000") is True
+        assert storage.get_code("0101210000")["state"] == "in_progress"
+        assert "No se pudo traer el navegador al frente" in caplog.text
+    finally:
+        storage.close()
 
 
 def test_optional_enter_fallback_is_opt_in():

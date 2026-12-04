@@ -60,7 +60,7 @@ def test_rejects_zero_lines():
     try:
         validate_hs_codes([])
     except InputValidationError as exc:
-        assert "at least 1" in str(exc)
+        assert "al menos 1" in str(exc)
     else:  # pragma: no cover
         raise AssertionError("Expected validation error")
 
@@ -70,7 +70,7 @@ def test_rejects_more_than_five_hundred_lines():
     try:
         validate_hs_codes(lines)
     except InputValidationError as exc:
-        assert "maximum of 500" in str(exc)
+        assert "máximo de 500" in str(exc)
     else:  # pragma: no cover
         raise AssertionError("Expected validation error")
 

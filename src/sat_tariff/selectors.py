@@ -59,7 +59,7 @@ def find_form_context(page):
         if page.locator(SAT_FORM_SELECTOR).count() > 0:
             return page
     except Exception:
-        logger.debug("Could not locate frmBuscar on the main page", exc_info=True)
+        logger.debug("No se pudo localizar frmBuscar en la página principal", exc_info=True)
     for frame in getattr(page, "frames", []) or []:
         if frame is page:
             continue
@@ -67,7 +67,7 @@ def find_form_context(page):
             if frame.locator(SAT_FORM_SELECTOR).count() > 0:
                 return frame
         except Exception:
-            logger.debug("Could not locate frmBuscar in a frame", exc_info=True)
+            logger.debug("No se pudo localizar frmBuscar en un marco", exc_info=True)
             continue
     return page
 

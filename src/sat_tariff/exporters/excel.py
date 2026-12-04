@@ -73,10 +73,10 @@ def _rights_column_metadata(
             hs_code = bundle.get("raw_code", bundle.get("code", ""))
             if is_positional_identity(agreement_name):
                 LOGGER.error(
-                    "HS Code %s stores the positional label %r instead of an agreement name. "
-                    "Table numbers never identify an agreement, so the rate is omitted from the "
-                    "workbook. Re-extract the 'rights' section with "
-                    "'python -m sat_tariff repair-rights' followed by 'python -m sat_tariff resume'.",
+                    "HS %s guarda la etiqueta posicional %r en vez del nombre de un acuerdo. "
+                    "Los números de tabla no identifican acuerdos; se omite la tasa del Excel. "
+                    "Reextrae 'rights' con 'python -m sat_tariff repair-rights' y luego "
+                    "'python -m sat_tariff resume'.",
                     hs_code,
                     agreement_name,
                 )
@@ -84,8 +84,8 @@ def _rights_column_metadata(
             column_name = agreement_column_name(agreement_name, code_label)
             if column_name is None:
                 LOGGER.warning(
-                    "Unmapped agreement without a reliable trailing code: %r (HS Code %s). "
-                    "The rate is omitted; add the official name to SAT_AGREEMENT_COLUMN_MAP.",
+                    "Acuerdo no mapeado sin código final fiable: %r (HS %s). "
+                    "Se omite la tasa; añade el nombre oficial a SAT_AGREEMENT_COLUMN_MAP.",
                     agreement_name,
                     hs_code,
                 )
@@ -228,7 +228,7 @@ def _build_nomenclature_rows(bundles: list[dict[str, Any]]) -> list[dict[str, An
 def _assert_no_forbidden_headers(headers: list[str]) -> None:
     leaked = FORBIDDEN_EXPORT_COLUMNS.intersection(headers)
     if leaked:
-        raise ValueError(f"Forbidden export columns leaked into workbook: {sorted(leaked)}")
+        raise ValueError(f"El Excel contiene columnas de exportación prohibidas: {sorted(leaked)}")
 
 
 

@@ -42,9 +42,9 @@ def parse_nomenclature(html: str) -> ExtractionResult[NomenclatureRecord]:
     soup = parse_html(html)
     page_text = ascii_upper(soup.get_text(" ", strip=True))
     if ("SESION" in page_text and ("EXPIR" in page_text or "CADUC" in page_text)) or "CAPTCHA" in page_text:
-        return ExtractionResult(rows=[], status="extraction_error", message="Session expired or manual CAPTCHA required")
+        return ExtractionResult(rows=[], status="extraction_error", message="Sesión expirada o CAPTCHA manual requerido")
     if soup.find(["h1", "title"], string=lambda text: bool(text and "ERROR" in ascii_upper(text))):
-        return ExtractionResult(rows=[], status="extraction_error", message="SAT error page")
+        return ExtractionResult(rows=[], status="extraction_error", message="Página de error del SAT")
     section = extract_labeled_value(soup, "Sección")
     chapter = extract_labeled_value(soup, "Capítulo:")
     from_raw = extract_labeled_value(soup, "Fecha inicio de vigencia:")
@@ -110,4 +110,4 @@ def parse_nomenclature(html: str) -> ExtractionResult[NomenclatureRecord]:
             )
         )
         return ExtractionResult(rows=rows, status="ok")
-    return ExtractionResult(rows=[], status="absent", message="Nomenclature section not found")
+    return ExtractionResult(rows=[], status="absent", message="No se encontró la sección Nomenclatura")

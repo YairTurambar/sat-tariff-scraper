@@ -151,5 +151,5 @@ def load_config(env_file: str | Path = ".env") -> AppConfig:
 def validate_config(config: AppConfig) -> None:
     if config.batch_size < 1 or config.batch_size > MAX_LINES:
         raise ConfigurationError(
-            f"SAT_BATCH_SIZE must be between 1 and {MAX_LINES} (got {config.batch_size})."
+            f"SAT_BATCH_SIZE debe estar entre 1 y {MAX_LINES} (recibido {config.batch_size})."
         )

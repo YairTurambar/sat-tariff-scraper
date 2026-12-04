@@ -6,6 +6,19 @@ from sat_tariff import cli
 from sat_tariff.storage import Storage
 
 
+def test_main_and_batch_help_are_in_spanish(capsys):
+    for arguments in (["--help"], ["run-batches", "--help"]):
+        try:
+            cli.main(arguments)
+        except SystemExit as exc:
+            assert exc.code == 0
+        out = capsys.readouterr().out
+        assert "Uso:" in out
+        assert "Opciones:" in out
+        assert "Mostrar esta ayuda y salir" in out
+        assert "show this help" not in out
+
+
 
 def make_db_path() -> Path:
     path = Path("data") / f"cli-test-{uuid.uuid4().hex}.sqlite3"
@@ -23,12 +36,12 @@ def test_validate_input_command_does_not_import_playwright(monkeypatch, capsys, 
     rc = cli.main(["validate-input"])
     out = capsys.readouterr().out
     assert rc == 0
-    assert "Valid unique codes" in out
+    assert "Códigos válidos únicos" in out
     assert "playwright" not in sys.modules
 
 
-def test_validate_input_rejects_a_master_file_above_the_limit(monkeypatch, capsys, tmp_path):
-    """The 500-code limit per file stays; batching is the documented way out."""
+def test_validate_input_accepts_a_master_file_above_the_batch_limit(monkeypatch, capsys, tmp_path):
+    """Only explicit batch files keep the 500-code limit."""
 
     input_file = tmp_path / "HS_codes.txt"
     input_file.write_text("".join(f"{index:010d}\n" for index in range(501)), encoding="utf-8")
@@ -36,10 +49,9 @@ def test_validate_input_rejects_a_master_file_above_the_limit(monkeypatch, capsy
 
     rc = cli.main(["validate-input"])
 
-    err = capsys.readouterr().err
-    assert rc == 1
-    assert "maximum of 500" in err
-    assert "prepare-batches" in err
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "Códigos válidos únicos: 501" in out
 
 
 def test_validate_input_reports_encoding_error_without_traceback(monkeypatch, capsys, tmp_path):
@@ -50,7 +62,7 @@ def test_validate_input_reports_encoding_error_without_traceback(monkeypatch, ca
     assert cli.main(["validate-input"]) == 1
 
     err = capsys.readouterr().err
-    assert "Input validation failed:" in err
+    assert "No se pudo validar la entrada:" in err
     assert str(input_file) in err
     assert "UTF-8" in err
     assert "Traceback" not in err
@@ -66,7 +78,7 @@ def test_status_command_runs_offline_without_importing_playwright(monkeypatch, c
     rc = cli.main(["status"])
     out = capsys.readouterr().out
     assert rc == 0
-    assert "No HS codes stored yet." in out
+    assert "Todavía no hay códigos almacenados." in out
     assert "playwright" not in sys.modules
     db_path.unlink(missing_ok=True)
 
@@ -81,7 +93,7 @@ def test_export_command_runs_offline_without_importing_playwright(monkeypatch, c
     rc = cli.main(["export"])
     out = capsys.readouterr().out
     assert rc == 0
-    assert "Workbook written to" in out
+    assert "Excel guardado en" in out
     assert "playwright" not in sys.modules
     db_path.unlink(missing_ok=True)
 
@@ -98,10 +110,10 @@ def test_doctor_reports_usable_system_browser(monkeypatch, capsys, tmp_path):
     out = capsys.readouterr().out
     assert rc == 0
     assert "Python:" in out
-    assert "Playwright import: ok" in out
-    assert "not installed (no download attempted)" in out
+    assert "Importación de Playwright: correcta" in out
+    assert "no instalado (sin intentar descargarlo)" in out
     assert str(executable) in out
-    assert "Strategy that would be used: system browser" in out
+    assert "Estrategia que se usaría: navegador del sistema" in out
 
 
 def test_doctor_fails_without_any_browser(monkeypatch, capsys):
@@ -114,7 +126,7 @@ def test_doctor_fails_without_any_browser(monkeypatch, capsys):
     rc = cli.main(["doctor"])
     captured = capsys.readouterr()
     assert rc == 1
-    assert "No usable browser was found." in captured.err
+    assert "No se encontró un navegador utilizable." in captured.err
     assert "SAT_BROWSER_CHANNEL=chrome" in captured.err
 
 
@@ -157,7 +169,7 @@ def test_export_command_fails_when_sqlite_holds_positional_rights(monkeypatch, c
 
     captured = capsys.readouterr()
     assert rc == 3
-    assert "Export INCOMPLETO" in captured.err
+    assert "Exportación INCOMPLETA" in captured.err
     assert "Tabla 14" in captured.err
     assert "repair-rights" in captured.err
     db_path.unlink(missing_ok=True)

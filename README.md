@@ -103,13 +103,14 @@ Without a `.env`, offline commands still work with defaults.
 
 ## Input file
 
-`HS_codes.txt` should contain 1-500 non-empty lines. Example values shipped here are fictional 10-digit numeric strings starting with `9999`.
+`HS_codes.txt` may contain any number of non-empty lines. Example values shipped here are fictional 10-digit numeric strings starting with `9999`.
 
 Code files must use UTF-8, with or without a BOM. Other encodings such as UTF-16
 produce a validation error explaining how to save the file.
 
-A master file with **more than 500 codes** is not processed by `run`; split it into batches with
-`prepare-batches` and process every batch in a single run with `run-batches`
+A master file with **more than 500 codes** is split automatically by `run` into batches of
+500 codes by default. All batches share one browser session and SQLite database.
+The explicit `prepare-batches` / `run-batches` workflow remains available
 (see [Batch processing for more than 500 HS codes](#batch-processing-for-more-than-500-hs-codes)).
 
 Validation rules:
@@ -149,9 +150,13 @@ python -m sat_tariff resume-batches
 - `doctor`: offline browser preflight; prints the Python version, Playwright import status, whether the
   Playwright-managed Chromium is present, the system browsers found and the strategy that would be
   used. It exits non-zero when no usable browser exists
-- `run`: validates input, opens Playwright, searches codes, persists section data
-- `resume`: processes unfinished codes from SQLite
-- `retry-failed`: resets retryable/CAPTCHA-blocked rows and tries them again
+- `run`: validates the whole input, generates batches and a manifest in `SAT_BATCH_DIRECTORY`,
+  then processes them in one browser session without resetting existing checkpoints
+- `resume`: verifies the saved manifest and resumes unfinished codes, including missing DB rows.
+  If there is no manifest yet, prepares it first. Do not edit the master/batches while resuming
+- `retry-failed`: reads recoverable failures and CAPTCHA-blocked codes directly from the configured
+  SQLite database, regardless of `SAT_INPUT_FILE`, and retries them in one session without deleting
+  saved sections. Permanent errors are reported but not retried; unstarted codes are left for `resume`
 - `prepare-batches`: splits the master file into `HS_codes_001.txt`, `HS_codes_002.txt`, … plus a
   versioned `manifest.json` inside `SAT_BATCH_DIRECTORY`. Accepts `--batch-size` and `--directory`
 - `run-batches`: processes every prepared batch in one run, with a single persistent browser session.
@@ -164,20 +169,19 @@ python -m sat_tariff resume-batches
 
 ## Batch processing for more than 500 HS codes
 
-The 500-code limit stays a hard limit **per file**. Batching keeps it while processing a master file
-of any size in a single run and a single Chrome session:
+The 500-code limit applies to generated batches and explicit `--file` batches, not to the master
+file used by `run` or `validate-input`. The simplest flow for any input size is:
 
 ```powershell
 $env:SAT_BROWSER_CHANNEL="chrome"
-python -m sat_tariff prepare-batches
-python -m sat_tariff run-batches
+python -m sat_tariff run
 python -m sat_tariff export
 ```
 
 Recovery after an interruption:
 
 ```powershell
-python -m sat_tariff resume-batches
+python -m sat_tariff resume
 python -m sat_tariff export
 ```
 
@@ -218,6 +222,38 @@ Progress mixes global and per-batch counters:
 Lote 2/16 — 500 códigos
 [global 501/7578 | lote 1/500] HS 1234567890
 ```
+
+### Progreso, avisos y resumen
+
+La barra de Rich muestra códigos recorridos, lote y tiempo estimado restante (ETA), por ejemplo
+`1,240/7,598 · lote 3/16 · ETA 4h 10m`. Incluye los intentos agotados, no solo éxitos.
+Al reanudar, el contador y la ETA corresponden únicamente a los códigos pendientes de esa ejecución,
+manteniendo la numeración original de los lotes. La ETA excluye las esperas manuales de CAPTCHA.
+Con salida redirigida se conservan los contadores de consola y se imprimen instantáneas de la barra
+aproximadamente cada 30 segundos, al terminar un código, sin secuencias de control de terminal.
+
+Cada nuevo CAPTCHA emite un aviso sonoro (sonido del sistema en Windows, campana de terminal en
+otros sistemas) y solicita traer la página del navegador al frente. El sonido y el foco dependen de
+la configuración del sistema operativo; un fallo se registra sin impedir la resolución manual.
+No se automatiza la resolución ni se reinicia la sesión entre lotes.
+
+Al finalizar, incluso con un error, timeout de CAPTCHA o `Ctrl+C`, se muestran los completados,
+fallidos, bloqueados por CAPTCHA y otros pendientes del conjunto solicitado. Junto a la base se
+escribe `<nombre_base>_fallidos.txt` en UTF-8, un código por línea, con los fallidos y CAPTCHA
+(sin incluir códigos todavía no iniciados). Es una instantánea del último comando: se actualiza
+atómicamente y queda vacía si se recuperan todos los fallos de ese conjunto. SQLite conserva el
+estado operativo y los checkpoints; no se borran datos extraídos.
+
+`retry-failed` usa todos los fallos de la base configurada, incluso si provienen de TXT explícitos:
+
+```powershell
+python -m sat_tariff retry-failed
+```
+
+Los comandos de extracción devuelven `0` solo si todos los códigos solicitados están completados,
+`1` si hay errores o pendientes, `2` si no puede abrirse el navegador y `130` tras `Ctrl+C`.
+La exportación sigue siendo explícita. Los mensajes propios de la aplicación están en español;
+los nombres de comandos, estados internos y columnas del Excel se conservan.
 
 Settings: `SAT_BATCH_DIRECTORY` (default `batches`) and `SAT_BATCH_SIZE` (default and maximum 500).
 Full details in [docs/procesamiento-por-lotes.md](docs/procesamiento-por-lotes.md).
@@ -411,7 +447,7 @@ Integration/manual tests live under `tests/integration/` and are skipped by defa
 - `Playwright is not installed`: run `pip install -e .[dev]`
 - Browser package imported but no browsers installed: run `python -m sat_tariff doctor`, then either
   `playwright install` or set `SAT_BROWSER_CHANNEL=chrome` / `SAT_BROWSER_EXECUTABLE_PATH=...`
-- `validate-input` fails: fix empty input, >500 lines, or suspicious data depending on your chosen policy
+- `validate-input` fails: fix empty input, invalid encoding, or suspicious data depending on your chosen policy
 - `status` shows nothing: no rows have been stored yet
 - `export` creates headers only: the SQLite database does not yet contain scraped rows
 

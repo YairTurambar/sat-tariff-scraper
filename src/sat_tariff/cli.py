@@ -6,72 +6,90 @@ import argparse
 from pathlib import Path
 import platform
 import sys
+from typing import TYPE_CHECKING
 
-from .config import ConfigurationError, load_config
+from .config import AppConfig, ConfigurationError, load_config
 from .extractors.rights_taxes import is_positional_identity
 from .exporters.excel import collect_positional_rights_issues, export_workbook
-from .models import ProcessingState
+from .models import HsCodeEntry, ProcessingState
 from .storage import Storage
 from .validation.input_validator import InputValidationError, validate_hs_code_file
+
+if TYPE_CHECKING:
+    from .batches import BatchInfo
+
+
+class SpanishHelpFormatter(argparse.HelpFormatter):
+    def add_usage(self, usage, actions, groups, prefix=None):
+        super().add_usage(usage, actions, groups, prefix="Uso: " if prefix is None else prefix)
+
+
+class SpanishArgumentParser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("formatter_class", SpanishHelpFormatter)
+        super().__init__(*args, add_help=False, **kwargs)
+        self._positionals.title = "Comandos y argumentos"
+        self._optionals.title = "Opciones"
+        self.add_argument("-h", "--help", action="help", help="Mostrar esta ayuda y salir")
 
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m sat_tariff", description="SAT tariff scraper")
+    parser = SpanishArgumentParser(prog="python -m sat_tariff", description="Extractor arancelario del SAT")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    subparsers.add_parser("validate-input", help="Validate HS_codes.txt without browser dependencies")
-    subparsers.add_parser("status", help="Show SQLite processing summary")
-    subparsers.add_parser("export", help="Build the Excel workbook from SQLite data")
+    subparsers.add_parser("validate-input", help="Validar HS_codes.txt sin abrir el navegador")
+    subparsers.add_parser("status", help="Mostrar el resumen de estados de SQLite")
+    subparsers.add_parser("export", help="Generar el Excel desde SQLite")
     repair_parser = subparsers.add_parser(
         "repair-rights",
-        help="Delete rights rows stored with a positional label ('Tabla N') and reopen their checkpoint",
+        help="Eliminar filas de derechos con identidad posicional ('Tabla N') y reabrir su checkpoint",
     )
     repair_parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Only report the affected HS codes without modifying SQLite",
+        help="Solo informar los códigos afectados, sin modificar SQLite",
     )
-    subparsers.add_parser("doctor", help="Check browser availability offline, without opening the portal")
-    subparsers.add_parser("run", help="Validate input and process all HS codes")
-    subparsers.add_parser("resume", help="Resume unfinished HS codes from SQLite state")
-    subparsers.add_parser("retry-failed", help="Reset retryable/captcha failures and process them again")
+    subparsers.add_parser("doctor", help="Comprobar el navegador sin abrir el portal")
+    subparsers.add_parser("run", help="Generar lotes automáticamente y procesar todos los códigos")
+    subparsers.add_parser("resume", help="Reanudar lotes y checkpoints guardados en SQLite")
+    subparsers.add_parser("retry-failed", help="Reintentar errores recuperables y CAPTCHA desde SQLite")
     prepare_parser = subparsers.add_parser(
         "prepare-batches",
-        help="Split the master HS code file into batch files of at most 500 codes plus a manifest",
+        help="Dividir el archivo maestro en lotes de hasta 500 códigos y un manifiesto",
     )
-    prepare_parser.add_argument("--batch-size", type=int, default=None, help="Codes per batch (1-500)")
-    prepare_parser.add_argument("--directory", default=None, help="Directory for the generated batches")
+    prepare_parser.add_argument("--batch-size", type=int, default=None, help="Códigos por lote (1-500)")
+    prepare_parser.add_argument("--directory", default=None, help="Directorio de los lotes generados")
     run_batches_parser = subparsers.add_parser(
         "run-batches",
-        help="Process prepared batches or explicit TXT files in one persistent browser session",
+        help="Procesar lotes preparados o TXT explícitos en una sola sesión de navegador",
     )
-    run_batches_parser.add_argument("--directory", default=None, help="Directory holding the prepared batches")
+    run_batches_parser.add_argument("--directory", default=None, help="Directorio de lotes preparados")
     run_batches_parser.add_argument(
         "--file",
         action="append",
         default=None,
         metavar="PATH",
-        help="Explicit HS code TXT batch; repeat to process files in the given order",
+        help="TXT explícito; repetir para procesar archivos en el orden indicado",
     )
     resume_batches_parser = subparsers.add_parser(
         "resume-batches",
-        help="Resume prepared batches or explicit TXT files in one persistent browser session",
+        help="Reanudar lotes preparados o TXT explícitos en una sola sesión de navegador",
     )
-    resume_batches_parser.add_argument("--directory", default=None, help="Directory holding the prepared batches")
+    resume_batches_parser.add_argument("--directory", default=None, help="Directorio de lotes preparados")
     resume_batches_parser.add_argument(
         "--file",
         action="append",
         default=None,
         metavar="PATH",
-        help="Explicit HS code TXT batch; repeat to process files in the given order",
+        help="TXT explícito; repetir para procesar archivos en el orden indicado",
     )
     return parser
 
 
 
 def _validated_entries(config):
-    result = validate_hs_code_file(config.input_file, invalid_policy=config.invalid_line_policy)
+    result = validate_hs_code_file(config.input_file, invalid_policy=config.invalid_line_policy, max_lines=None)
     return result.entries, result
 
 
@@ -79,10 +97,17 @@ def _validated_entries(config):
 def _print_status(storage: Storage) -> None:
     summary = storage.get_status_summary()
     if not summary:
-        print("No HS codes stored yet.")
+        print("Todavía no hay códigos almacenados.")
         return
     for state, total in summary.items():
-        print(f"{state}: {total}")
+        label = {
+            "pending": "Pendientes", "in_progress": "En proceso",
+            "completed": "Completados", "retryable_error": "Errores recuperables",
+            "permanent_error": "Errores permanentes", "captcha_required": "Pendientes de CAPTCHA",
+            "rights_completed": "Derechos completados", "nomenclature_completed": "Nomenclatura completada",
+            "restrictions_completed": "Restricciones completadas", "quotas_completed": "Cuotas completadas",
+        }.get(state, "Estado desconocido")
+        print(f"{label} ({state}): {total}")
 
 
 
@@ -90,19 +115,14 @@ def cmd_validate_input(config) -> int:
     try:
         entries, result = _validated_entries(config)
     except InputValidationError as exc:
-        print(f"Input validation failed: {exc}", file=sys.stderr)
-        print(
-            "Para archivos maestros con más de 500 códigos usa "
-            "'python -m sat_tariff prepare-batches' y luego 'python -m sat_tariff run-batches'.",
-            file=sys.stderr,
-        )
+        print(f"No se pudo validar la entrada: {exc}", file=sys.stderr)
         return 1
-    print(f"Valid unique codes: {len(entries)}")
-    print(f"Total non-empty lines: {result.total_lines}")
+    print(f"Códigos válidos únicos: {len(entries)}")
+    print(f"Total de líneas no vacías: {result.total_lines}")
     if result.duplicate_codes:
-        print(f"Duplicates skipped: {', '.join(result.duplicate_codes)}")
+        print(f"Duplicados omitidos: {', '.join(result.duplicate_codes)}")
     if result.suspicious_codes:
-        print(f"Suspicious codes ({config.invalid_line_policy} policy): {', '.join(result.suspicious_codes)}")
+        print(f"Códigos sospechosos (política {config.invalid_line_policy}): {', '.join(result.suspicious_codes)}")
     return 0
 
 
@@ -125,10 +145,10 @@ def cmd_export(config) -> int:
         storage.close()
     issues = collect_positional_rights_issues(bundles)
     path = export_workbook(bundles, config)
-    print(f"Workbook written to {path}")
+    print(f"Excel guardado en {path}")
     if issues:
         print(
-            "Export INCOMPLETO: la base contiene tasas guardadas con etiquetas posicionales "
+            "Exportación INCOMPLETA: la base contiene tasas guardadas con etiquetas posicionales "
             "('Tabla N'), que no identifican ningún acuerdo comercial y por lo tanto fueron "
             "omitidas del libro.",
             file=sys.stderr,
@@ -193,22 +213,22 @@ def cmd_doctor(config) -> int:
             version = package_version("playwright")
         except Exception:
             version = getattr(playwright, "__version__", "unknown")
-        print(f"Playwright import: ok (version {version})")
+        print(f"Importación de Playwright: correcta (versión {version})")
     except Exception as exc:
-        print(f"Playwright import: failed ({exc})", file=sys.stderr)
-        print("Install the project dependencies with 'pip install -e .[dev]'.", file=sys.stderr)
+        print(f"No se pudo importar Playwright: {exc}", file=sys.stderr)
+        print("Instala las dependencias con 'pip install -e .[dev]'.", file=sys.stderr)
         return 1
 
     managed = find_managed_chromium()
-    print(f"Playwright-managed Chromium: {managed if managed else 'not installed (no download attempted)'}")
+    print(f"Chromium administrado por Playwright: {managed if managed else 'no instalado (sin intentar descargarlo)'}")
 
     system_browsers = discover_system_browsers(extra_candidates=config.browser_candidate_paths)
     if system_browsers:
-        print("System browsers found:")
+        print("Navegadores del sistema encontrados:")
         for path in system_browsers:
             print(f"  - {path}")
     else:
-        print("System browsers found: none")
+        print("No se encontraron navegadores del sistema.")
 
     try:
         strategies = build_launch_strategies(
@@ -222,51 +242,40 @@ def cmd_doctor(config) -> int:
         print(NO_USABLE_BROWSER_MESSAGE, file=sys.stderr)
         return 1
 
-    print(f"Strategy that would be used: {strategies[0].description}")
+    print(f"Estrategia que se usaría: {strategies[0].description}")
     if len(strategies) > 1:
-        print(f"Fallback strategies available: {len(strategies) - 1}")
-    print("A real 'run' still needs a visible browser and manual CAPTCHA solving on an interactive desktop.")
+        print(f"Estrategias alternativas disponibles: {len(strategies) - 1}")
+    print("Una ejecución real requiere navegador visible, escritorio interactivo y CAPTCHA manual.")
     return 0
 
 
 
 def _run_browser_command(config, *, resume_only: bool = False, retry_failed: bool = False) -> int:
-    storage = Storage(config.sqlite_db)
-    try:
-        entries, result = _validated_entries(config)
-        by_code = {entry.normalized_code: entry for entry in entries}
-        if retry_failed:
-            storage.reset_states([ProcessingState.retryable_error, ProcessingState.captcha_required])
-        if resume_only or retry_failed:
-            resumable = storage.get_codes_to_resume()
-            entries = [by_code[row["code"]] for row in resumable if row["code"] in by_code]
-        if not entries:
-            print("Processed 0 HS codes.")
-            return 0
-        from .navigation import run_navigation
+    from .batches import BatchError, BatchInfo, chunk_entries, manifest_path_for, prepare_batches
 
-        run_navigation(entries, config, storage, force_restart=False)
-        print(f"Processed {len(entries)} HS codes.")
-        if result.duplicate_codes:
-            print(f"Skipped duplicates: {', '.join(result.duplicate_codes)}")
-        return 0
-    except InputValidationError as exc:
-        print(f"Input validation failed: {exc}", file=sys.stderr)
-        print(
-            "Para archivos maestros con más de 500 códigos usa "
-            "'python -m sat_tariff prepare-batches' y luego 'python -m sat_tariff run-batches'.",
-            file=sys.stderr,
-        )
+    if retry_failed:
+        storage = Storage(config.sqlite_db)
+        try:
+            entries = [
+                HsCodeEntry(raw_code=row["raw_code"], normalized_code=row["code"])
+                for row in storage.get_failed_codes()
+            ]
+        finally:
+            storage.close()
+        chunks = chunk_entries(entries, config.batch_size)
+        loaded = [
+            (BatchInfo(number, "", len(chunk), ""), chunk)
+            for number, chunk in enumerate(chunks, start=1)
+        ]
+        return _execute_batches(config, loaded, mode="retry-failed")
+    try:
+        if not resume_only or not manifest_path_for(config.batch_directory).exists():
+            manifest = prepare_batches(config)
+            print(f"Lotes generados: {len(manifest.batches)} en {manifest.directory}")
+    except (BatchError, InputValidationError, OSError) as exc:
+        print(f"No se pudieron preparar los lotes: {exc}", file=sys.stderr)
         return 1
-    except Exception as exc:
-        browser_unavailable = getattr(sys.modules.get("sat_tariff.browser"), "BrowserUnavailableError", None)
-        if browser_unavailable and isinstance(exc, browser_unavailable):
-            print(str(exc), file=sys.stderr)
-            return 2
-        print(f"Command failed: {exc}", file=sys.stderr)
-        return 1
-    finally:
-        storage.close()
+    return _run_batches_command(config, resume=resume_only)
 
 
 
@@ -276,20 +285,20 @@ def cmd_prepare_batches(config, *, batch_size: int | None = None, directory: str
     try:
         manifest = prepare_batches(config, batch_size=batch_size, directory=directory)
     except (BatchError, InputValidationError, OSError) as exc:
-        print(f"Batch preparation failed: {exc}", file=sys.stderr)
+        print(f"No se pudieron preparar los lotes: {exc}", file=sys.stderr)
         return 1
     target_dir = manifest.directory
-    print(f"Master file: {manifest.master_file}")
-    print(f"Master SHA-256: {manifest.master_sha256}")
-    print(f"Total non-empty lines: {manifest.total_lines}")
-    print(f"Unique processable codes: {manifest.total_codes}")
-    print(f"Duplicates skipped: {len(manifest.duplicates_skipped)}")
-    print(f"Suspicious codes ({manifest.invalid_line_policy} policy): {len(manifest.suspicious_codes)}")
-    print(f"Batch size: {manifest.batch_size}")
-    print(f"Batches created: {len(manifest.batches)} in {target_dir}")
+    print(f"Archivo maestro: {manifest.master_file}")
+    print(f"SHA-256 del maestro: {manifest.master_sha256}")
+    print(f"Total de líneas no vacías: {manifest.total_lines}")
+    print(f"Códigos procesables únicos: {manifest.total_codes}")
+    print(f"Duplicados omitidos: {len(manifest.duplicates_skipped)}")
+    print(f"Códigos sospechosos (política {manifest.invalid_line_policy}): {len(manifest.suspicious_codes)}")
+    print(f"Tamaño de lote: {manifest.batch_size}")
+    print(f"Lotes creados: {len(manifest.batches)} en {target_dir}")
     for batch in manifest.batches:
         print(f"  {batch.number:03d}: {batch.path} ({batch.count} códigos)")
-    print(f"Manifest written to {target_dir / 'manifest.json'}")
+    print(f"Manifiesto guardado en {target_dir / 'manifest.json'}")
     print("Ejecuta 'python -m sat_tariff run-batches' y luego 'python -m sat_tariff export'.")
     return 0
 
@@ -304,7 +313,6 @@ def _run_batches_command(
     from .batches import (
         BatchError,
         BatchInfo,
-        build_batch_plans,
         load_batch_entries,
         load_manifest,
         verify_manifest,
@@ -351,14 +359,74 @@ def _run_batches_command(
             # codes belong to the prepared set.
             loaded = load_batch_entries(manifest)
     except (BatchError, InputValidationError, OSError, UnicodeError) as exc:
-        error_kind = "Explicit batch file error" if files else "Batch manifest error"
+        error_kind = "Error en archivo de lote explícito" if files else "Error en el manifiesto de lotes"
         print(f"{error_kind}: {exc}", file=sys.stderr)
         return 1
 
+    if manifest:
+        print(f"Lotes en el manifiesto: {len(manifest.batches)}")
+        if manifest.duplicates_skipped:
+            print(f"Duplicados omitidos al preparar: {len(manifest.duplicates_skipped)}")
+        if manifest.suspicious_codes:
+            print(f"Códigos sospechosos ({manifest.invalid_line_policy}): {', '.join(manifest.suspicious_codes)}")
+    else:
+        print(f"Archivos explícitos: {len(files)}")
+        if explicit_duplicates:
+            print(f"Duplicados omitidos: {len(explicit_duplicates)} ({', '.join(explicit_duplicates)})")
+        if suspicious_codes:
+            print(f"Códigos sospechosos ({config.invalid_line_policy}): {', '.join(suspicious_codes)}")
+    return _execute_batches(config, loaded, mode="resume-batches" if resume else "run-batches")
+
+
+def _print_run_summary(config: AppConfig, storage: Storage, codes: list[str]) -> int:
+    from .batches import _atomic_write_text
+
+    states = storage.get_states(codes)
+    completed = sum(states.get(code) == ProcessingState.completed.value for code in codes)
+    failures = [
+        code for code in codes
+        if states.get(code) in {ProcessingState.retryable_error.value, ProcessingState.permanent_error.value}
+    ]
+    captcha = [code for code in codes if states.get(code) == ProcessingState.captcha_required.value]
+    pending = len(codes) - completed - len(failures) - len(captcha)
+    print("\nResumen final:")
+    print(f"Total de códigos: {len(codes)}")
+    print(f"Completados: {completed}")
+    print(f"Fallidos: {len(failures)}")
+    print(f"Pendientes de CAPTCHA: {len(captcha)}")
+    print(f"Otros pendientes: {pending}")
+    print(f"Fallidos/pendientes: {len(codes) - completed}")
+    failure_path = config.sqlite_db.with_name(f"{config.sqlite_db.stem}_fallidos.txt")
+    failed_set = set(failures + captcha)
+    _atomic_write_text(failure_path, "".join(f"{code}\n" for code in codes if code in failed_set))
+    print(f"Archivo de códigos fallidos y CAPTCHA: {failure_path}")
+    recoverable = sum(
+        states.get(code) in {ProcessingState.retryable_error.value, ProcessingState.captcha_required.value}
+        for code in codes
+    )
+    if recoverable:
+        print(f"{recoverable} fallaron: ejecuta 'python -m sat_tariff retry-failed' (incluye CAPTCHA).")
+    permanent = len(failures) + len(captcha) - recoverable
+    if permanent:
+        print(f"{permanent} tienen error permanente y requieren revisión manual; retry-failed no los reintenta.")
+    if pending:
+        print("Hay códigos sin terminar: reanuda con 'resume' o 'resume-batches' según el modo usado.")
+    print("Consolida el Excel con 'python -m sat_tariff export'.")
+    return 0 if completed == len(codes) else 1
+
+
+def _execute_batches(
+    config: AppConfig,
+    loaded: list[tuple[BatchInfo, list[HsCodeEntry]]],
+    *,
+    mode: str,
+) -> int:
+    from .batches import build_batch_plans
+
     storage = Storage(config.sqlite_db)
     try:
-        all_entries = []
-        seen = set()
+        all_entries: list[HsCodeEntry] = []
+        seen: set[str] = set()
         for _batch, entries in loaded:
             for entry in entries:
                 if entry.normalized_code in seen:
@@ -370,7 +438,9 @@ def _run_batches_command(
         storage.register_codes([(entry.normalized_code, entry.raw_code) for entry in all_entries])
         states = storage.get_states(entry.normalized_code for entry in all_entries)
         finished = {ProcessingState.completed.value, ProcessingState.permanent_error.value}
-        already_completed = sum(1 for entry in all_entries if states.get(entry.normalized_code) in finished)
+        already_completed = sum(
+            states.get(entry.normalized_code) == ProcessingState.completed.value for entry in all_entries
+        )
         pending_codes = {
             entry.normalized_code
             for entry in all_entries
@@ -379,30 +449,26 @@ def _run_batches_command(
         plans = build_batch_plans(loaded, pending_codes)
         total_pending = sum(len(plan.entries) for plan in plans)
 
-        if manifest:
-            print(f"Lotes en el manifiesto: {len(manifest.batches)}")
-        else:
-            print(f"Archivos explícitos: {len(files)}")
         print(f"Total de códigos: {len(all_entries)}")
         print(f"Completados previamente: {already_completed}")
-        if files and explicit_duplicates:
-            print(
-                f"Duplicados omitidos: {len(explicit_duplicates)} "
-                f"({', '.join(explicit_duplicates)})"
-            )
-        if files and suspicious_codes:
-            print(f"Códigos sospechosos ({config.invalid_line_policy} policy): {', '.join(suspicious_codes)}")
         if not plans:
-            print("Processed 0 HS codes.")
+            print("Procesados en esta ejecución: 0")
             print("No quedan códigos pendientes; el navegador no se abrió.")
-            return 0
+            return _print_run_summary(config, storage, [entry.normalized_code for entry in all_entries])
 
-        mode = "resume-batches" if resume else "run-batches"
         print(f"{mode}: {total_pending} código(s) pendientes en {len(plans)} lote(s).")
-        from .navigation import run_navigation_batches
-
+        exit_code = 0
         try:
+            from .navigation import run_navigation_batches
+
             run_navigation_batches(plans, config, storage, force_restart=False)
+        except KeyboardInterrupt:
+            print("Ejecución interrumpida. Los checkpoints se conservaron.", file=sys.stderr)
+            exit_code = 130
+        except Exception as exc:
+            browser_unavailable = getattr(sys.modules.get("sat_tariff.browser"), "BrowserUnavailableError", None)
+            exit_code = 2 if browser_unavailable and isinstance(exc, browser_unavailable) else 1
+            print(f"No se pudo completar la ejecución: {exc}", file=sys.stderr)
         finally:
             states_after = storage.get_states(entry.normalized_code for entry in all_entries)
             processed_now = sum(
@@ -411,21 +477,9 @@ def _run_batches_command(
                 if entry.normalized_code in pending_codes
                 and states_after.get(entry.normalized_code) == ProcessingState.completed.value
             )
-            remaining = total_pending - processed_now
-            print(f"Processed {processed_now} HS codes.")
-            print(f"Lotes recorridos: {len(plans)}")
-            print(f"Fallidos/pendientes: {remaining}")
-            if manifest and manifest.duplicates_skipped:
-                print(f"Duplicados omitidos al preparar: {len(manifest.duplicates_skipped)}")
-            print("Consolida el Excel con 'python -m sat_tariff export'.")
-        return 0
-    except Exception as exc:
-        browser_unavailable = getattr(sys.modules.get("sat_tariff.browser"), "BrowserUnavailableError", None)
-        if browser_unavailable and isinstance(exc, browser_unavailable):
-            print(str(exc), file=sys.stderr)
-            return 2
-        print(f"Command failed: {exc}", file=sys.stderr)
-        return 1
+            print(f"Procesados en esta ejecución: {processed_now}")
+            summary_code = _print_run_summary(config, storage, [entry.normalized_code for entry in all_entries])
+        return exit_code or summary_code
     finally:
         storage.close()
 
@@ -436,7 +490,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config()
     except ConfigurationError as exc:
-        print(f"Configuration error: {exc}", file=sys.stderr)
+        print(f"Error de configuración: {exc}", file=sys.stderr)
         return 1
 
     commands = {
@@ -465,4 +519,8 @@ def main(argv: list[str] | None = None) -> int:
             files=getattr(args, "file", None),
         ),
     }
-    return commands[args.command]()
+    try:
+        return commands[args.command]()
+    except OSError as exc:
+        print(f"No se pudo acceder a un archivo o recurso: {exc}", file=sys.stderr)
+        return 1
